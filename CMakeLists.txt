@@ -33,6 +33,7 @@ add_executable(crmnl-backup WIN32
 target_compile_definitions(crmnl-backup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(crmnl-backup PRIVATE /W4 /utf-8)
 target_link_libraries(crmnl-backup PRIVATE crmnl_app dwmapi ole32 shell32 uuid)
+set_target_properties(crmnl-backup PROPERTIES LINK_FLAGS "/MANIFESTUAC:\"level='requireAdministrator' uiAccess='false'\"")
 
 # local/ is gitignored: its backup.cfg is copied next to the exe once, its other files on every build
 add_custom_command(TARGET crmnl-backup POST_BUILD

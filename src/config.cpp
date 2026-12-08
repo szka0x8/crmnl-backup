@@ -306,7 +306,7 @@ run = reg export "HKCU\Control Panel\Keyboard" "{dir}\keyboard.reg" /y
 run = @wallpaper-save {dir}
 restore = for %f in ("{dir}\*.reg") do reg import "%f"
 restore = @wallpaper-load {dir}
-restore = taskkill /f /im explorer.exe & start "" explorer.exe
+restore = taskkill /f /im explorer.exe & timeout /t 3 /nobreak >nul & tasklist /fi "imagename eq explorer.exe" | find /i "explorer.exe" >nul || start "" explorer.exe
 
 [Installed apps]
 group = windows
@@ -316,7 +316,7 @@ restore = winget import -i "{dir}\apps.json" --accept-package-agreements --accep
 
 [Wi-Fi]
 group = windows
-info = saved networks, passwords only when run as admin
+info = saved networks and passwords
 enabled = no
 run = netsh wlan export profile key=clear folder="{dir}"
 restore = for %f in ("{dir}\*.xml") do netsh wlan add profile filename="%f" user=current
