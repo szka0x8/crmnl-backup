@@ -113,6 +113,40 @@ namespace util
     std::string pick_folder(void* owner, const std::string& start) { return pick(owner, start, true); }
     std::string pick_file(void* owner, const std::string& start) { return pick(owner, start, false); }
 
+    std::vector<std::string> pick_many(void* owner, bool folders)
+    {
+        std::vector<std::string> out;
+        IFileOpenDialog* dlg = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
+        DWORD opts = 0;
+        dlg->GetOptions(&opts);
+        dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | (folders ? static_cast<DWORD>(FOS_PICKFOLDERS) : 0u));
+        if (SUCCEEDED(dlg->Show((HWND)owner)))
+        {
+            IShellItemArray* items = nullptr;
+            if (SUCCEEDED(dlg->GetResults(&items)))
+            {
+                DWORD n = 0;
+                items->GetCount(&n);
+                for (DWORD i = 0; i < n; i++)
+                {
+                    IShellItem* item = nullptr;
+                    if (FAILED(items->GetItemAt(i, &item))) continue;
+                    PWSTR p = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p)))
+                    {
+                        out.push_back(narrow(p));
+                        CoTaskMemFree(p);
+                    }
+                    item->Release();
+                }
+                items->Release();
+            }
+        }
+        dlg->Release();
+        return out;
+    }
+
     void reveal(const std::filesystem::path& p)
     {
         std::wstring args = L"/select,\"" + p.wstring() + L"\"";

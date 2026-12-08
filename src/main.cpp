@@ -506,9 +506,11 @@ static void tab_backup()
     group_combo("App configs", "apps");
     group_combo("Windows", "windows");
     group_combo("Added by you", nullptr);
-    if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
+    if (button("Add folder"))
+        for (auto& p : util::pick_many(g_hwnd, true)) add_source(p);
     same_line();
-    if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
+    if (button("Add file"))
+        for (auto& p : util::pick_many(g_hwnd, false)) add_source(p);
     if (!custom_indices().empty())
     {
         same_line();
