@@ -4,6 +4,7 @@
 * text=auto
 CMakeLists.txt linguist-detectable=false
 *.cmake linguist-detectable=false
+third_party/** linguist-vendored
 ###############################################################################
 # Set default behavior for command prompt diff.
 #
