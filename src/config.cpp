@@ -94,6 +94,7 @@ bool parse_config(const std::string& text, Config& c)
         else if (key == "enabled") cur->enabled = parse_bool(val);
         else if (key == "file") cur->file = parse_bool(val);
         else if (key == "info") cur->info = val;
+        else if (key == "group") cur->group = val;
         else if (key == "restore") cur->restore.push_back(val);
         else if (key == "only") append_list(cur->only, val);
         else if (key == "skip") append_list(cur->skip, val);
@@ -127,6 +128,7 @@ std::string config_text(const Config& c)
     {
         o << "\n[" << s.name << "]\n";
         if (!s.enabled) o << "enabled = no\n";
+        if (!s.group.empty()) o << "group = " << s.group << "\n";
         if (!s.info.empty()) o << "info = " << s.info << "\n";
         if (!s.src.empty()) o << "src = " << s.src << "\n";
         if (s.file) o << "file = yes\n";
@@ -171,43 +173,130 @@ out = %USERPROFILE%\Desktop
 name = backup
 zip = yes
 keep = no
-close = firefox.exe
+close = firefox.exe, thunderbird.exe
 exclude = node_modules
 
-[documents]
-info = your documents folder
+[Documents]
+group = files
 src = %USERPROFILE%\Documents
 
-[pictures]
-info = your pictures folder
+[Pictures]
+group = files
 src = %USERPROFILE%\Pictures
 
-[desktop]
-info = everything on your desktop
+[Desktop]
+group = files
 src = %USERPROFILE%\Desktop
 
-[downloads]
-info = your downloads, often big
+[Downloads]
+group = files
+info = often big
 enabled = no
 src = %USERPROFILE%\Downloads
 
-[videos]
-info = your videos, often big
+[Videos]
+group = files
+info = often big
 enabled = no
 src = %USERPROFILE%\Videos
 
-[music]
-info = your music folder
+[Music]
+group = files
 enabled = no
 src = %USERPROFILE%\Music
 
-[firefox]
-info = firefox profile: logins, bookmarks, history, extensions
+[Game saves]
+group = files
+info = games that save to the Saved Games folder
+src = %USERPROFILE%\Saved Games
+
+[Firefox]
+group = apps
+info = logins, bookmarks, history, extensions
 src = %APPDATA%\Mozilla\Firefox
 exclude = Crash Reports, Pending Pings
 
-[windows settings]
-info = dark mode, accent color, taskbar, explorer, mouse, keyboard, wallpaper
+[Thunderbird]
+group = apps
+info = mail, accounts, address book
+src = %APPDATA%\Thunderbird
+exclude = Crash Reports, Pending Pings
+
+[Chrome bookmarks]
+group = apps
+info = sign in to Chrome to get passwords back
+src = %LOCALAPPDATA%\Google\Chrome\User Data\Default\Bookmarks
+
+[Edge bookmarks]
+group = apps
+info = sign in to Edge to get passwords back
+src = %LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Bookmarks
+
+[Brave bookmarks]
+group = apps
+info = sign in to Brave to get passwords back
+src = %LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Bookmarks
+
+[Steam]
+group = apps
+info = game settings and local saves
+src = %ProgramFiles(x86)%\Steam\userdata
+
+[Minecraft worlds]
+group = apps
+src = %APPDATA%\.minecraft\saves
+
+[osu!]
+group = apps
+info = songs, skins, scores, often big
+enabled = no
+src = %LOCALAPPDATA%\osu!
+
+[OBS Studio]
+group = apps
+info = scenes, profiles, settings
+src = %APPDATA%\obs-studio
+exclude = logs, crashes, plugin_config
+
+[VS Code]
+group = apps
+info = settings, keybindings, snippets
+src = %APPDATA%\Code\User
+exclude = workspaceStorage, globalStorage, History
+
+[Notepad++]
+group = apps
+info = settings and open tabs
+src = %APPDATA%\Notepad++
+
+[Windows Terminal]
+group = apps
+info = settings
+src = %LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState
+
+[VLC]
+group = apps
+info = settings
+src = %APPDATA%\vlc
+
+[OpenTabletDriver]
+group = apps
+info = tablet settings
+src = %LOCALAPPDATA%\OpenTabletDriver
+
+[Git]
+group = apps
+info = name, email, settings
+src = %USERPROFILE%\.gitconfig
+
+[SSH keys]
+group = apps
+info = keys for github and servers
+src = %USERPROFILE%\.ssh
+
+[Windows look and settings]
+group = windows
+info = dark mode, colors, taskbar, explorer, mouse, keyboard, wallpaper
 run = reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "{dir}\personalize.reg" /y
 run = reg export "HKCU\Software\Microsoft\Windows\DWM" "{dir}\dwm.reg" /y
 run = reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent" "{dir}\accent.reg" /y
@@ -219,13 +308,15 @@ restore = for %f in ("{dir}\*.reg") do reg import "%f"
 restore = @wallpaper-load {dir}
 restore = taskkill /f /im explorer.exe & start "" explorer.exe
 
-[apps]
-info = list of installed apps, reinstalled with winget on restore
+[Installed apps]
+group = windows
+info = reinstalled automatically on restore (apps from winget)
 run = winget export -o "{dir}\apps.json" --accept-source-agreements --disable-interactivity
 restore = winget import -i "{dir}\apps.json" --accept-package-agreements --accept-source-agreements --ignore-unavailable --disable-interactivity
 
-[wifi]
-info = saved wifi networks, passwords only when run as admin
+[Wi-Fi]
+group = windows
+info = saved networks, passwords only when run as admin
 enabled = no
 run = netsh wlan export profile key=clear folder="{dir}"
 restore = for %f in ("{dir}\*.xml") do netsh wlan add profile filename="%f" user=current

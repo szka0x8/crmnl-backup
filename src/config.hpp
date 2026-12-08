@@ -8,7 +8,7 @@ struct Section
     std::string name;
     bool enabled = true;
     bool file = false;
-    std::string info;
+    std::string info, group;
     std::string src, only, skip, exclude, require;
     std::vector<std::string> run, restore;
 };
