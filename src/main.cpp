@@ -19,6 +19,7 @@
 #include <imgui_impl_win32.h>
 
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,7 +35,7 @@ static IDXGISwapChain* g_sc;
 static ID3D11RenderTargetView* g_rtv;
 static HWND g_hwnd;
 static UINT g_resize_w, g_resize_h;
-static const int APP_MIN_W = 860, APP_MIN_H = 560;
+static const int APP_MIN_W = 720, APP_MIN_H = 480;
 
 static Config g_cfg;
 static fs::path g_cfg_path;
@@ -46,7 +47,7 @@ static std::vector<bool> g_avail;
 static double g_avail_at = -100.0;
 static bool g_edit_open = false;
 static bool g_advanced = false;
-static bool g_more = false;
+static bool g_log_open = false;
 static std::vector<engine::LogLine> g_log;
 static size_t g_log_n = 0;
 static bool g_log_new = false;
@@ -54,7 +55,8 @@ static engine::Phase g_last_phase = engine::Phase::Idle;
 
 static Config g_opened;
 static std::string g_opened_path;
-static std::vector<bool> g_pick;
+static std::unique_ptr<bool[]> g_pick;
+static size_t g_pick_n = 0;
 
 static void create_rtv()
 {
@@ -359,25 +361,26 @@ static void status_block(const engine::Status& st, engine::Mode mode, const char
     progress_bar(frac, busy && engine::running());
 }
 
-static void section_rows(const char* group, bool custom)
+static bool in_group(const Section& s, const char* group)
 {
-    using namespace crmnl::ui;
-    int shown = 0;
+    if (group) return s.group == group;
+    return s.group != "files" && s.group != "apps" && s.group != "windows";
+}
+
+static void group_combo(const char* label, const char* group)
+{
+    std::vector<const char*> items;
+    std::vector<bool*> values;
     for (size_t i = 0; i < g_cfg.sections.size(); i++)
     {
         Section& s = g_cfg.sections[i];
-        const bool mine = custom ? (s.group != "files" && s.group != "apps" && s.group != "windows") : s.group == group;
-        if (!mine) continue;
-        if (!custom && i < g_avail.size() && !g_avail[i]) continue;
-        ImGui::PushID(static_cast<int>(i));
-        if (checkbox(s.name.c_str(), &s.enabled)) mark();
-        if (!s.info.empty()) text(s.info.c_str(), 0.45f);
-        else if (custom && !s.src.empty()) text(s.src.c_str(), 0.45f);
-        if (custom && i < g_avail.size() && !g_avail[i]) text("not found on this pc", 0.45f);
-        ImGui::PopID();
-        shown++;
+        if (!in_group(s, group)) continue;
+        if (group && i < g_avail.size() && !g_avail[i]) continue;
+        items.push_back(s.name.c_str());
+        values.push_back(&s.enabled);
     }
-    if (!shown && custom) text("folders and files you add show up here", 0.45f);
+    if (items.empty()) return;
+    if (crmnl::ui::multi_combo(label, items.data(), values.data(), static_cast<int>(items.size()))) mark();
 }
 
 static void edit_window(void*)
@@ -484,6 +487,13 @@ static void edit_window(void*)
     window_end();
 }
 
+static void set_picks(size_t n)
+{
+    g_pick = std::make_unique<bool[]>(n);
+    for (size_t i = 0; i < n; i++) g_pick[i] = true;
+    g_pick_n = n;
+}
+
 static void tab_backup()
 {
     using namespace crmnl::ui;
@@ -491,8 +501,33 @@ static void tab_backup()
     const bool running = engine::running();
     refresh_avail();
 
-    section_begin("Back up", true);
-    status_block(st, engine::Mode::Backup, "Tick what you want, then hit Back up now");
+    section_begin("Backup", true);
+    push_disabled(running);
+    group_combo("Your files", "files");
+    group_combo("Apps", "apps");
+    group_combo("Windows", "windows");
+    group_combo("Added by you", nullptr);
+    if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
+    same_line();
+    if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
+    same_line();
+    if (button("Edit")) g_edit_open = true;
+    gap(6.f);
+    edit("Save to", g_cfg.out, "%USERPROFILE%\\Desktop", card_width() - 90.f);
+    same_line();
+    if (button("Browse", 80.f))
+    {
+        std::string p = util::pick_folder(g_hwnd, g_cfg.out);
+        if (!p.empty())
+        {
+            g_cfg.out = p;
+            mark();
+        }
+    }
+    pop_disabled();
+    gap(10.f);
+
+    status_block(st, engine::Mode::Backup, "Pick what you want, then hit Back up now");
     if (!running)
     {
         if (button("Back up now"))
@@ -507,56 +542,13 @@ static void tab_backup()
     {
         same_line();
         if (button("Show it")) util::reveal(st.result);
-        text("copy it to a usb stick or the cloud before you reset windows", 0.45f);
     }
-    section_end();
-
-    push_disabled(running);
-    section_begin("Your files");
-    section_rows("files", false);
-    section_end();
-
-    section_begin("Apps");
-    section_rows("apps", false);
-    section_end();
-
-    section_begin("Windows");
-    section_rows("windows", false);
-    section_end();
-
-    section_begin("Added by you");
-    section_rows(nullptr, true);
-    gap(4.f);
-    if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
-    same_line();
-    if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
-    same_line();
-    if (button("Edit")) g_edit_open = true;
-    section_end();
-
-    section_begin("Save to", true);
-    edit("Folder", g_cfg.out, "%USERPROFILE%\\Desktop", card_width() - 90.f);
-    same_line();
-    if (button("Browse", 80.f))
+    if (!g_log.empty())
     {
-        std::string p = util::pick_folder(g_hwnd, g_cfg.out);
-        if (!p.empty())
-        {
-            g_cfg.out = p;
-            mark();
-        }
-    }
-    checkbox("More options", &g_more);
-    if (g_more)
-    {
-        if (checkbox("Pack into one zip", &g_cfg.zip)) mark();
-        if (checkbox("Keep the folder too", &g_cfg.keep, g_cfg.zip)) mark();
-        edit("Name", g_cfg.name, "backup");
-        edit("Wait for these to close", g_cfg.close, "firefox.exe, discord.exe");
-        edit("Never copy", g_cfg.exclude, "node_modules, .cache");
+        same_line();
+        if (button("Log")) g_log_open = true;
     }
     section_end();
-    pop_disabled();
 }
 
 static void tab_restore()
@@ -564,66 +556,59 @@ static void tab_restore()
     using namespace crmnl::ui;
     const engine::Status st = engine::status();
     const bool running = engine::running();
-    const bool mine = is_mine(st, engine::Mode::Restore);
 
     section_begin("Restore", true);
-    status_block(st, engine::Mode::Restore, "Choose a backup made with crmnl-backup");
-    if (!running)
-    {
-        if (button("Choose backup"))
-        {
-            std::string p = util::pick_file(g_hwnd, g_cfg.out);
-            if (!p.empty())
-            {
-                reset_log();
-                engine::open_backup(util::widen(p));
-            }
-        }
-        same_line();
-        if (button("It's a folder"))
-        {
-            std::string p = util::pick_folder(g_hwnd, g_cfg.out);
-            if (!p.empty())
-            {
-                reset_log();
-                engine::open_backup(util::widen(p));
-            }
-        }
-    }
-    else if (mine && button("Cancel")) engine::cancel();
-    section_end();
-
-    if (g_opened.sections.empty()) return;
-
-    section_begin("Put back", true);
-    text(g_opened_path.c_str(), 0.45f);
-    gap(4.f);
     push_disabled(running);
-    for (size_t i = 0; i < g_opened.sections.size(); i++)
+    if (button("Choose backup"))
     {
-        const Section& s = g_opened.sections[i];
-        ImGui::PushID(static_cast<int>(i));
-        bool v = g_pick[i];
-        if (checkbox(s.name.c_str(), &v)) g_pick[i] = v;
-        if (!s.info.empty()) text(s.info.c_str(), 0.45f);
-        else if (!s.src.empty()) text(util::narrow(engine::restore_target(s, g_base).wstring()).c_str(), 0.45f);
-        ImGui::PopID();
+        std::string p = util::pick_file(g_hwnd, g_cfg.out);
+        if (!p.empty())
+        {
+            reset_log();
+            engine::open_backup(util::widen(p));
+        }
     }
-    gap(4.f);
-    text("files that already exist get replaced. close your browser first", 0.45f);
-    if (button("Restore now")) engine::start_restore(g_pick, g_base);
+    if (!g_opened.sections.empty() && g_pick_n == g_opened.sections.size())
+    {
+        text(g_opened_path.c_str(), 0.45f);
+        std::vector<const char*> items;
+        std::vector<bool*> values;
+        for (size_t i = 0; i < g_opened.sections.size(); i++)
+        {
+            items.push_back(g_opened.sections[i].name.c_str());
+            values.push_back(&g_pick[i]);
+        }
+        multi_combo("Put back", items.data(), values.data(), static_cast<int>(items.size()));
+    }
     pop_disabled();
+    gap(10.f);
+
+    status_block(st, engine::Mode::Restore, "Choose a backup made with crmnl-backup");
+    if (running && is_mine(st, engine::Mode::Restore))
+    {
+        if (button("Cancel")) engine::cancel();
+    }
+    else if (!g_opened.sections.empty() && button("Restore now"))
+    {
+        std::vector<bool> pick(g_pick_n);
+        for (size_t i = 0; i < g_pick_n; i++) pick[i] = g_pick[i];
+        engine::start_restore(pick, g_base);
+    }
+    if (!g_log.empty())
+    {
+        same_line();
+        if (button("Log")) g_log_open = true;
+    }
     section_end();
 }
 
-static void tab_log()
+static void log_window(void*)
 {
     using namespace crmnl::ui;
-    section_begin("Log", true);
+    if (!g_log_open) return;
+    if (!window_begin("log", "Log", &g_log_open, 640.f, 420.f, 420.f, 260.f, false)) return;
     const Pos avail = content_avail();
-    const float h = avail.y - 60.f > 200.f ? avail.y - 60.f : 200.f;
-    pane_begin("##log", card_width(), h);
-    if (g_log.empty()) text("nothing yet", 0.6f);
+    pane_begin("##log", avail.x, avail.y);
     for (auto& l : g_log)
     {
         if (l.level == engine::Level::Info) text(l.text.c_str(), 0.6f);
@@ -635,9 +620,7 @@ static void tab_log()
         g_log_new = false;
     }
     pane_end();
-    gap(4.f);
-    if (button("Clear") && !engine::running()) reset_log();
-    section_end();
+    window_end();
 }
 
 static const char* badge(ImU32* col)
@@ -651,9 +634,8 @@ static const char* badge(ImU32* col)
 static const crmnl::ui::Tab s_tabs[] = {
     {"Backup", tab_backup},
     {"Restore", tab_restore},
-    {"Log", tab_log},
 };
-static const crmnl::ui::Shell s_shell{WINDOW_NAME, ">crmnl", "backup_", s_tabs, 3, badge};
+static const crmnl::ui::Shell s_shell{WINDOW_NAME, ">crmnl", "backup_", s_tabs, 2, badge};
 
 static void poll()
 {
@@ -669,7 +651,7 @@ static void poll()
         {
             g_opened = engine::opened();
             g_opened_path = util::narrow(st.result.wstring());
-            g_pick.assign(g_opened.sections.size(), true);
+            set_picks(g_opened.sections.size());
         }
         else if (st.phase == Phase::Done)
         {
@@ -681,7 +663,7 @@ static void poll()
             if (st.mode == engine::Mode::Restore)
             {
                 g_opened = engine::opened();
-                g_pick.assign(g_opened.sections.size(), true);
+                set_picks(g_opened.sections.size());
             }
             FLASHWINFO fi{sizeof(fi), g_hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0};
             FlashWindowEx(&fi);
@@ -721,7 +703,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     WIN_W = WIN_H = 100000.f;
     crmnl::theme::MIN_W = static_cast<float>(APP_MIN_W);
     crmnl::theme::MIN_H = static_cast<float>(APP_MIN_H);
-    const int w = 1040, h = 700;
+    const int w = 820, h = 560;
 
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wnd_proc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(1)), LoadCursorW(nullptr, IDC_ARROW),
                    (HBRUSH)GetStockObject(BLACK_BRUSH), nullptr, L"crmnl_backup", nullptr};
@@ -754,6 +736,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     ImGui_ImplWin32_Init(g_hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
     crmnl::ui::add_floating(edit_window, &g_edit_open);
+    crmnl::ui::add_floating(log_window, &g_log_open);
 
     const ImVec4 bg = ImGui::ColorConvertU32ToFloat4(SIDEBAR);
     const float clear[4] = {bg.x, bg.y, bg.z, 1.f};
