@@ -10,12 +10,6 @@
   <a href="https://github.com/szka0x8/crmnl-backup/releases/latest"><img src="https://img.shields.io/github/v/release/szka0x8/crmnl-backup?style=for-the-badge&color=181818&label=download" alt="Download" /></a>
 </p>
 
-## why
-
-every windows reset was the same: hunting down where each app keeps its configs, copying folders by hand, then spending hours setting dark mode, the taskbar, mouse settings and reinstalling every program. most people don't even know where their stuff lives. i wanted one small tool that knows it for me, so a reset takes minutes instead of an evening.
-
-## what it does
-
 - finds your files, browsers and app configs by itself, you just pick
 - saves your windows config: dark mode, colors, taskbar, wallpaper, mouse, keyboard
 - reinstalls your apps with winget on restore
