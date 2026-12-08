@@ -40,7 +40,10 @@ add_library(miniz STATIC
 target_include_directories(miniz PUBLIC ${miniz_SOURCE_DIR} ${CMAKE_BINARY_DIR}/miniz_gen)
 target_compile_definitions(miniz PRIVATE _CRT_SECURE_NO_WARNINGS)
 
+configure_file(res/app.rc.in ${CMAKE_BINARY_DIR}/app.rc @ONLY)
+
 add_executable(crmnl-backup WIN32
+    ${CMAKE_BINARY_DIR}/app.rc
     src/main.cpp
     src/engine.cpp
     src/config.cpp
