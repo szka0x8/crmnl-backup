@@ -11,6 +11,6 @@ small backup and restore tool for windows. back up your stuff before a reset, pu
 
 ## use
 
-**backup:** pick what you want in the dropdowns, hit Back up now, copy the zip and `crmnl-backup.exe` to a usb stick or the cloud.
+**backup:** pick what you want in the dropdowns, hit Back up now, copy the zip to a usb stick or the cloud. the tool itself is inside the zip.
 
-**restore:** on the fresh install run `crmnl-backup.exe`, Restore, Choose backup, Restore now, then restart.
+**restore:** on the fresh install extract the zip, run `crmnl-backup.exe` from it, hit Restore now, then restart.

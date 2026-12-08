@@ -15,6 +15,7 @@ namespace fs = std::filesystem;
 namespace engine
 {
     static const wchar_t* MANIFEST = L"crmnl-backup.cfg";
+    static const wchar_t* SELF = L"crmnl-backup.exe";
 
     static std::mutex s_mtx;
     static Status s_st;
@@ -482,6 +483,8 @@ namespace engine
         }
         if (s_cancel) return finish(Phase::Cancelled);
         save_config(stage / MANIFEST, manifest);
+        fs::copy_file(util::exe_path(), stage / SELF, fs::copy_options::overwrite_existing, ec);
+        if (ec) log(Level::Warn, "couldn't put crmnl-backup.exe into the backup (" + ec.message() + ")");
 
         bool zipped = false;
         if (cfg.zip)
@@ -489,7 +492,7 @@ namespace engine
             set_phase(Phase::Zipping);
             set_current(util::narrow(zip.wstring()));
             fs::remove(zip, ec);
-            std::vector<fs::path> names{MANIFEST};
+            std::vector<fs::path> names{MANIFEST, SELF};
             for (auto& m : manifest.sections) names.push_back(util::widen(m.name));
             std::string err;
             zipped = zip::create(zip, stage, names, zip_progress(), err);

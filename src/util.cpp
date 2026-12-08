@@ -59,12 +59,22 @@ namespace util
         return path;
     }
 
-    std::filesystem::path exe_dir()
+    std::filesystem::path exe_path()
     {
-        wchar_t buf[MAX_PATH];
-        GetModuleFileNameW(nullptr, buf, MAX_PATH);
-        return std::filesystem::path(buf).parent_path();
+        std::wstring buf(MAX_PATH, L'\0');
+        for (;;)
+        {
+            DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+            if (n < buf.size())
+            {
+                buf.resize(n);
+                return buf;
+            }
+            buf.resize(buf.size() * 2);
+        }
     }
+
+    std::filesystem::path exe_dir() { return exe_path().parent_path(); }
 
     std::string size_str(unsigned long long b)
     {

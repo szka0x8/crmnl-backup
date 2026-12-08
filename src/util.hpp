@@ -9,6 +9,7 @@ namespace util
     std::string narrow(const std::wstring& s);
     std::wstring lower(std::wstring s);
     std::filesystem::path expand(const std::string& utf8);
+    std::filesystem::path exe_path();
     std::filesystem::path exe_dir();
     std::string portable(const std::string& path);
     std::string size_str(unsigned long long bytes);

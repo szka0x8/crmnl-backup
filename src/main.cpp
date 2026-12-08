@@ -671,7 +671,13 @@ static const crmnl::ui::Tab s_tabs[] = {
     {"Backup", tab_backup},
     {"Restore", tab_restore},
 };
+static const crmnl::ui::Tab s_tabs_restore[] = {
+    {"Restore", tab_restore},
+    {"Backup", tab_backup},
+};
 static const crmnl::ui::Shell s_shell{WINDOW_NAME, ">crmnl", "backup_", s_tabs, 2, badge};
+static const crmnl::ui::Shell s_shell_restore{WINDOW_NAME, ">crmnl", "backup_", s_tabs_restore, 2, badge};
+static bool g_from_backup = false;
 
 static void poll()
 {
@@ -745,6 +751,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         save_config(g_cfg_path, g_cfg);
     }
     else if (sync_builtin(g_cfg)) save_config(g_cfg_path, g_cfg);
+    std::error_code fec;
+    g_from_backup = fs::exists(g_base / L"crmnl-backup.cfg", fec);
 
     using namespace crmnl::theme;
     WIN_W = WIN_H = 100000.f;
@@ -784,6 +792,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     ImGui_ImplDX11_Init(g_dev, g_ctx);
     crmnl::ui::add_floating(edit_window, &g_edit_open);
     crmnl::ui::add_floating(log_window, &g_log_open);
+    if (g_from_backup) engine::open_backup(g_base);
 
     const ImVec4 bg = ImGui::ColorConvertU32ToFloat4(SIDEBAR);
     const float clear[4] = {bg.x, bg.y, bg.z, 1.f};
@@ -817,7 +826,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         ImGui::NewFrame();
 
         poll();
-        crmnl::ui::draw_shell(s_shell, 1.f);
+        crmnl::ui::draw_shell(g_from_backup ? s_shell_restore : s_shell, 1.f);
         drag_window();
         const ImVec2 ds = ImGui::GetIO().DisplaySize;
         crmnl::notify::draw(ImVec2(ds.x - NOTIFY_W - 16.f, ds.y - 16.f));
