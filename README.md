@@ -7,7 +7,7 @@ small backup and restore tool for windows. back up your stuff before a reset, pu
 - reinstalls your apps on restore (winget)
 - add any other folder or file yourself
 - everything goes back where it was, even under a different user name
-- one zip, made with the tar built into windows
+- one zip, works with any file names and backups over 4 GB
 
 ## use
 

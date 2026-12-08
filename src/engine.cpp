@@ -1,5 +1,6 @@
 #include "engine.hpp"
 #include "util.hpp"
+#include "zip.hpp"
 
 #include <windows.h>
 #include <tlhelp32.h>
@@ -379,6 +380,19 @@ namespace engine
         return t.is_relative() ? base / t : t;
     }
 
+    static zip::Progress zip_progress()
+    {
+        zip::Progress p;
+        p.start = [](uint64_t total) {
+            s_bytes_done = 0;
+            std::lock_guard<std::mutex> lk(s_mtx);
+            s_st.bytes_total = total;
+        };
+        p.step = [](uint64_t bytes) { s_bytes_done += bytes; };
+        p.cancelled = [] { return s_cancel.load(); };
+        return p;
+    }
+
     static void backup_work(Config cfg, fs::path base)
     {
         if (!wait_closed(cfg.close)) return finish(Phase::Cancelled);
@@ -475,9 +489,11 @@ namespace engine
             set_phase(Phase::Zipping);
             set_current(util::narrow(zip.wstring()));
             fs::remove(zip, ec);
-            std::wstring cmd = L"tar -a -c -f \"" + zip.wstring() + L"\" -C \"" + stage.wstring() + L"\" \"" + MANIFEST + L"\"";
-            for (auto& m : manifest.sections) cmd += L" \"" + util::widen(m.name) + L"\"";
-            zipped = exec(cmd) == 0 && fs::exists(zip, ec);
+            std::vector<fs::path> names{MANIFEST};
+            for (auto& m : manifest.sections) names.push_back(util::widen(m.name));
+            std::string err;
+            zipped = zip::create(zip, stage, names, zip_progress(), err);
+            if (!zipped && !s_cancel) log(Level::Error, "zip: " + err);
             if (s_cancel)
             {
                 fs::remove(zip, ec);
@@ -513,14 +529,24 @@ namespace engine
             fs::create_directories(root, ec);
             temp = true;
             log(Level::Info, "extracting " + util::narrow(path.wstring()));
-            if (exec(L"tar -x -f \"" + path.wstring() + L"\" -C \"" + root.wstring() + L"\"") != 0 || s_cancel)
+            std::string err;
+            if (!zip::extract(path, root, zip_progress(), err) || s_cancel)
             {
+                if (!s_cancel) log(Level::Error, "unzip: " + err);
                 fs::remove_all(root, ec);
                 if (s_cancel) return finish(Phase::Cancelled);
                 log(Level::Error, "couldn't extract " + util::narrow(path.wstring()));
                 return finish(Phase::Failed);
             }
         }
+
+        if (!fs::exists(root / MANIFEST, ec))
+            for (fs::directory_iterator it(root, ec), end; it != end; it.increment(ec))
+                if (it->is_directory(ec) && fs::exists(it->path() / MANIFEST, ec))
+                {
+                    root = it->path();
+                    break;
+                }
 
         Config c;
         if (!load_config(root / MANIFEST, c))

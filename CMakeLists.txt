@@ -25,14 +25,30 @@ else()
         INTERFACE_LINK_LIBRARIES "d3d11;dxgi;d3dcompiler")
 endif()
 
+include(FetchContent)
+FetchContent_Declare(miniz
+    GIT_REPOSITORY https://github.com/richgel999/miniz.git
+    GIT_TAG 3.0.2
+    SOURCE_SUBDIR none)
+FetchContent_MakeAvailable(miniz)
+file(WRITE ${CMAKE_BINARY_DIR}/miniz_gen/miniz_export.h "#pragma once\n#define MINIZ_EXPORT\n")
+add_library(miniz STATIC
+    ${miniz_SOURCE_DIR}/miniz.c
+    ${miniz_SOURCE_DIR}/miniz_zip.c
+    ${miniz_SOURCE_DIR}/miniz_tdef.c
+    ${miniz_SOURCE_DIR}/miniz_tinfl.c)
+target_include_directories(miniz PUBLIC ${miniz_SOURCE_DIR} ${CMAKE_BINARY_DIR}/miniz_gen)
+target_compile_definitions(miniz PRIVATE _CRT_SECURE_NO_WARNINGS)
+
 add_executable(crmnl-backup WIN32
     src/main.cpp
     src/engine.cpp
     src/config.cpp
-    src/util.cpp)
+    src/util.cpp
+    src/zip.cpp)
 target_compile_definitions(crmnl-backup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
 target_compile_options(crmnl-backup PRIVATE /W4 /utf-8)
-target_link_libraries(crmnl-backup PRIVATE crmnl_app dwmapi ole32 shell32 uuid)
+target_link_libraries(crmnl-backup PRIVATE crmnl_app miniz dwmapi ole32 shell32 uuid)
 set_target_properties(crmnl-backup PROPERTIES LINK_FLAGS "/MANIFESTUAC:\"level='requireAdministrator' uiAccess='false'\"")
 
 # local/ is gitignored: its backup.cfg is copied next to the exe once, its other files on every build

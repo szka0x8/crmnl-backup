@@ -304,7 +304,11 @@ static void status_block(const engine::Status& st, engine::Mode mode, const char
         switch (st.phase)
         {
         case Phase::Waiting: head = "Close " + st.waiting_for + " to continue"; busy = true; break;
-        case Phase::Extracting: head = "Opening the backup..."; busy = true; break;
+        case Phase::Extracting:
+            head = "Opening the backup..." + percent(st);
+            frac = st.bytes_total ? float(double(st.bytes_done) / double(st.bytes_total)) : 0.f;
+            busy = !st.bytes_total;
+            break;
         case Phase::Scanning: head = "Looking at your files..."; busy = true; break;
         case Phase::Copying:
             head = (restore ? "Putting your files back..." : "Copying your files...") + percent(st);
@@ -316,7 +320,11 @@ static void status_block(const engine::Status& st, engine::Mode mode, const char
             sub = st.current;
             busy = true;
             break;
-        case Phase::Zipping: head = "Packing it into one zip..."; busy = true; break;
+        case Phase::Zipping:
+            head = "Packing it into one zip..." + percent(st);
+            frac = st.bytes_total ? float(double(st.bytes_done) / double(st.bytes_total)) : 0.f;
+            busy = !st.bytes_total;
+            break;
         case Phase::Opened: head = "Pick what to put back"; break;
         case Phase::Failed: head = "Something went wrong, check the Log tab"; break;
         case Phase::Cancelled: head = "Cancelled"; break;
