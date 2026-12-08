@@ -46,7 +46,6 @@ static int g_sel = 0;
 static std::vector<bool> g_avail;
 static double g_avail_at = -100.0;
 static bool g_edit_open = false;
-static bool g_advanced = false;
 static bool g_log_open = false;
 static std::vector<engine::LogLine> g_log;
 static size_t g_log_n = 0;
@@ -257,31 +256,6 @@ static bool edit(const char* label, std::string& s, const char* hint, float widt
     return changed;
 }
 
-static void edit_list(std::vector<std::string>& cmds, const char* hint)
-{
-    using namespace crmnl::ui;
-    const float bw = 30.f;
-    int remove = -1;
-    for (size_t k = 0; k < cmds.size(); k++)
-    {
-        ImGui::PushID(static_cast<int>(k));
-        edit("##cmd", cmds[k], hint, card_width() - bw - crmnl::theme::BTN_GAP);
-        same_line();
-        if (button("x", bw)) remove = static_cast<int>(k);
-        ImGui::PopID();
-    }
-    if (remove >= 0)
-    {
-        cmds.erase(cmds.begin() + remove);
-        mark();
-    }
-    if (button("Add command"))
-    {
-        cmds.emplace_back();
-        mark();
-    }
-}
-
 static void progress_bar(float frac, bool busy)
 {
     using namespace crmnl::ui;
@@ -462,23 +436,47 @@ static void edit_window(void*)
             mark();
         }
     }
-    checkbox("Advanced", &g_advanced);
-    if (g_advanced)
+    std::error_code ec;
+    const fs::path root = engine::restore_target(sec, g_base);
+    if (!root.empty() && fs::is_directory(root, ec))
     {
-        edit("Only", sec.only, "empty = everything, or: work, notes.txt");
-        edit("Skip", sec.skip, "paths inside source: old\\stuff");
-        edit("Exclude", sec.exclude, "names anywhere: cache, temp");
-        edit("Require", sec.require, "warn if missing: key.pem");
-        gap(4.f);
-        text("After backup, {dir} = this folder in the backup", 0.6f);
-        ImGui::PushID("run");
-        edit_list(sec.run, "reg export ... \"{dir}\\file.reg\" /y");
-        ImGui::PopID();
-        gap(4.f);
-        text("After restore", 0.6f);
-        ImGui::PushID("restore");
-        edit_list(sec.restore, "reg import \"{dir}\\file.reg\"");
-        ImGui::PopID();
+        gap(6.f);
+        text("Leave out", 0.8f);
+        std::vector<std::string> skips = split_list(sec.skip);
+        static int skip_sel = 0;
+        if (skip_sel >= static_cast<int>(skips.size())) skip_sel = static_cast<int>(skips.size()) - 1;
+        if (skip_sel < 0) skip_sel = 0;
+        list("##skip", &skip_sel, skips, 4, nullptr, 0.f, "nothing, the whole folder gets backed up");
+
+        auto leave_out = [&](const std::string& picked) {
+            if (picked.empty()) return;
+            fs::path rel = fs::path(util::widen(picked)).lexically_relative(root);
+            std::wstring r = rel.wstring();
+            if (r.empty() || r == L"." || r.rfind(L"..", 0) == 0)
+            {
+                crmnl::notify::push(crmnl::notify::Type::Error, "pick something inside %s", sec.name.c_str());
+                return;
+            }
+            skips.push_back(util::narrow(r));
+        };
+        const size_t before = skips.size();
+        bool removed = false;
+        if (button("Folder##skip")) leave_out(util::pick_folder(g_hwnd, util::narrow(root.wstring())));
+        same_line();
+        if (button("File##skip")) leave_out(util::pick_file(g_hwnd, util::narrow(root.wstring())));
+        same_line();
+        if (button("Remove##skip") && !skips.empty())
+        {
+            skips.erase(skips.begin() + skip_sel);
+            removed = true;
+        }
+        if (removed || skips.size() != before)
+        {
+            std::string joined;
+            for (auto& x : skips) joined += (joined.empty() ? "" : ", ") + x;
+            sec.skip = joined;
+            mark();
+        }
     }
     ImGui::PopID();
     pop_disabled();
@@ -503,7 +501,7 @@ static void tab_backup()
     section_begin("Backup", true);
     push_disabled(running);
     group_combo("Your files", "files");
-    group_combo("Apps", "apps");
+    group_combo("App configs", "apps");
     group_combo("Windows", "windows");
     group_combo("Added by you", nullptr);
     if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
