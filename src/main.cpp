@@ -461,15 +461,17 @@ static void edit_window(void*)
         };
         const size_t before = skips.size();
         bool removed = false;
-        if (button("Folder##skip")) leave_out(util::pick_folder(g_hwnd, util::narrow(root.wstring())));
+        ImGui::PushID("skip");
+        if (button("Folder")) leave_out(util::pick_folder(g_hwnd, util::narrow(root.wstring())));
         same_line();
-        if (button("File##skip")) leave_out(util::pick_file(g_hwnd, util::narrow(root.wstring())));
+        if (button("File")) leave_out(util::pick_file(g_hwnd, util::narrow(root.wstring())));
         same_line();
-        if (button("Remove##skip") && !skips.empty())
+        if (button("Remove") && !skips.empty())
         {
             skips.erase(skips.begin() + skip_sel);
             removed = true;
         }
+        ImGui::PopID();
         if (removed || skips.size() != before)
         {
             std::string joined;
