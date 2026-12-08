@@ -513,8 +513,7 @@ static void tab_backup()
     same_line();
     if (button("Edit")) g_edit_open = true;
     gap(6.f);
-    edit("Save to", g_cfg.out, "%USERPROFILE%\\Desktop", card_width() - 90.f);
-    same_line();
+    text("Save to", 0.8f);
     if (button("Browse", 80.f))
     {
         std::string p = util::pick_folder(g_hwnd, g_cfg.out);
@@ -524,10 +523,21 @@ static void tab_backup()
             mark();
         }
     }
+    same_line();
+    {
+        char buf[1024];
+        snprintf(buf, sizeof(buf), "%s", g_cfg.out.c_str());
+        if (input_bar("##out", buf, sizeof(buf), "%USERPROFILE%\\Desktop", nullptr, card_width() - 80.f - crmnl::theme::BTN_GAP))
+        {
+            g_cfg.out = buf;
+            mark();
+        }
+    }
     pop_disabled();
     gap(10.f);
 
     status_block(st, engine::Mode::Backup, "Pick what you want, then hit Back up now");
+    bool row = false;
     if (!running)
     {
         if (button("Back up now"))
@@ -536,16 +546,22 @@ static void tab_backup()
             reset_log();
             engine::start_backup(g_cfg, g_base);
         }
+        row = true;
     }
-    else if (st.mode == engine::Mode::Backup && button("Cancel")) engine::cancel();
+    else if (st.mode == engine::Mode::Backup)
+    {
+        if (button("Cancel")) engine::cancel();
+        row = true;
+    }
     if (!running && st.mode == engine::Mode::Backup && st.phase == engine::Phase::Done && !st.result.empty())
     {
-        same_line();
+        if (row) same_line();
         if (button("Show it")) util::reveal(st.result);
+        row = true;
     }
     if (!g_log.empty())
     {
-        same_line();
+        if (row) same_line();
         if (button("Log")) g_log_open = true;
     }
     section_end();
@@ -584,19 +600,25 @@ static void tab_restore()
     gap(10.f);
 
     status_block(st, engine::Mode::Restore, "Choose a backup made with crmnl-backup");
+    bool row = false;
     if (running && is_mine(st, engine::Mode::Restore))
     {
         if (button("Cancel")) engine::cancel();
+        row = true;
     }
-    else if (!g_opened.sections.empty() && button("Restore now"))
+    else if (!running && !g_opened.sections.empty())
     {
-        std::vector<bool> pick(g_pick_n);
-        for (size_t i = 0; i < g_pick_n; i++) pick[i] = g_pick[i];
-        engine::start_restore(pick, g_base);
+        if (button("Restore now"))
+        {
+            std::vector<bool> pick(g_pick_n);
+            for (size_t i = 0; i < g_pick_n; i++) pick[i] = g_pick[i];
+            engine::start_restore(pick, g_base);
+        }
+        row = true;
     }
     if (!g_log.empty())
     {
-        same_line();
+        if (row) same_line();
         if (button("Log")) g_log_open = true;
     }
     section_end();
