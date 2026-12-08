@@ -214,9 +214,9 @@ run = reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent
 run = reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "{dir}\explorer.reg" /y
 run = reg export "HKCU\Control Panel\Mouse" "{dir}\mouse.reg" /y
 run = reg export "HKCU\Control Panel\Keyboard" "{dir}\keyboard.reg" /y
-run = if exist "%APPDATA%\Microsoft\Windows\Themes\TranscodedWallpaper" copy /y "%APPDATA%\Microsoft\Windows\Themes\TranscodedWallpaper" "{dir}\wallpaper.jpg"
+run = @wallpaper-save {dir}
 restore = for %f in ("{dir}\*.reg") do reg import "%f"
-restore = @wallpaper {dir}\wallpaper.jpg
+restore = @wallpaper-load {dir}
 restore = taskkill /f /im explorer.exe & start "" explorer.exe
 
 [apps]

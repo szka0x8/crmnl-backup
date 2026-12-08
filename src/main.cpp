@@ -40,6 +40,7 @@ static Config g_cfg;
 static fs::path g_cfg_path;
 static fs::path g_base;
 static bool g_dirty = false;
+static double g_dirty_at = 0.0;
 static int g_sel = 0;
 static std::vector<engine::LogLine> g_log;
 static size_t g_log_n = 0;
@@ -142,6 +143,10 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (bottom) return HTBOTTOM;
         return HTCLIENT;
     }
+    case WM_NCACTIVATE:
+        return DefWindowProcW(h, m, w, -1);
+    case WM_ERASEBKGND:
+        return 1;
     case WM_GETMINMAXINFO:
     {
         auto* mm = reinterpret_cast<MINMAXINFO*>(l);
@@ -166,27 +171,53 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProcW(h, m, w, l);
 }
 
-static void save()
+static void mark()
 {
-    if (save_config(g_cfg_path, g_cfg))
-    {
-        g_dirty = false;
-        crmnl::notify::push(crmnl::notify::Type::Success, "settings saved");
-    }
-    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't save settings");
+    mark();
+    g_dirty_at = ImGui::GetTime();
 }
 
-static void reload()
+static void autosave()
 {
-    Config c;
-    if (load_config(g_cfg_path, c))
+    if (!g_dirty || engine::running() || ImGui::GetTime() - g_dirty_at < 0.6) return;
+    if (save_config(g_cfg_path, g_cfg)) g_dirty = false;
+    else
     {
-        g_cfg = c;
-        g_dirty = false;
-        g_sel = 0;
-        crmnl::notify::push(crmnl::notify::Type::Info, "settings reloaded");
+        g_dirty_at = ImGui::GetTime() + 5.0;
+        crmnl::notify::push(crmnl::notify::Type::Error, "couldn't save settings");
     }
-    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't read settings");
+}
+
+static std::string folder_name(const std::string& path)
+{
+    std::string n = util::narrow(fs::path(util::widen(path)).filename().wstring());
+    return n.empty() ? "folder" : n;
+}
+
+static std::string unique_name(std::string base)
+{
+    for (auto& ch : base)
+        if (ch == '[' || ch == ']') ch = '_';
+    std::string n = base;
+    for (int i = 2;; i++)
+    {
+        bool taken = false;
+        for (auto& sec : g_cfg.sections)
+            if (sec.name == n) taken = true;
+        if (!taken) return n;
+        n = base + " " + std::to_string(i);
+    }
+}
+
+static void add_source(const std::string& path)
+{
+    if (path.empty()) return;
+    Section s;
+    s.name = unique_name(folder_name(path));
+    s.src = path;
+    g_cfg.sections.push_back(s);
+    g_sel = static_cast<int>(g_cfg.sections.size()) - 1;
+    mark();
 }
 
 static void reset_log()
@@ -205,7 +236,7 @@ static bool edit(const char* label, std::string& s, const char* hint, float widt
     if (changed)
     {
         s = buf;
-        g_dirty = true;
+        mark();
     }
     return changed;
 }
@@ -226,12 +257,12 @@ static void edit_list(std::vector<std::string>& cmds, const char* hint)
     if (remove >= 0)
     {
         cmds.erase(cmds.begin() + remove);
-        g_dirty = true;
+        mark();
     }
     if (button("Add command"))
     {
         cmds.emplace_back();
-        g_dirty = true;
+        mark();
     }
 }
 
@@ -312,7 +343,7 @@ static void tab_backup()
     {
         if (button("Start backup"))
         {
-            if (g_dirty) save();
+            if (g_dirty && save_config(g_cfg_path, g_cfg)) g_dirty = false;
             reset_log();
             engine::start_backup(g_cfg, g_base);
         }
@@ -329,37 +360,43 @@ static void tab_backup()
     push_disabled(running);
     for (size_t i = 0; i < g_cfg.sections.size(); i++)
     {
-        Section& s = g_cfg.sections[i];
+        Section& sec = g_cfg.sections[i];
         ImGui::PushID(static_cast<int>(i));
-        if (checkbox(s.name.c_str(), &s.enabled)) g_dirty = true;
-        if (!s.info.empty()) text(s.info.c_str(), 0.5f);
+        if (checkbox(sec.name.c_str(), &sec.enabled)) mark();
+        if (!sec.info.empty()) text(sec.info.c_str(), 0.5f);
+        else if (!sec.src.empty()) text(sec.src.c_str(), 0.5f);
         ImGui::PopID();
     }
-    if (g_cfg.sections.empty()) text("nothing yet, add folders in the Sections tab", 0.6f);
+    if (g_cfg.sections.empty()) text("nothing yet, add a folder", 0.6f);
+    gap(4.f);
+    if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
+    same_line();
+    if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
     pop_disabled();
     section_end();
 
-    section_begin("Output");
+    static bool more = false;
+    section_begin("Save to");
     push_disabled(running);
-    edit("Save to", g_cfg.out, "%USERPROFILE%\\Desktop");
+    edit("Folder", g_cfg.out, "%USERPROFILE%\\Desktop");
     if (button("Browse##out"))
     {
         std::string p = util::pick_folder(g_hwnd, g_cfg.out);
         if (!p.empty())
         {
             g_cfg.out = p;
-            g_dirty = true;
+            mark();
         }
     }
-    edit("Name", g_cfg.name, "backup");
-    if (checkbox("Zip it", &g_cfg.zip)) g_dirty = true;
-    if (checkbox("Keep folder after zip", &g_cfg.keep, g_cfg.zip)) g_dirty = true;
-    edit("Wait for these to close", g_cfg.close, "firefox.exe, discord.exe");
-    edit("Never copy", g_cfg.exclude, "node_modules, .cache");
-    gap(4.f);
-    if (button("Save")) save();
-    same_line();
-    if (button("Reload")) reload();
+    if (checkbox("Zip it", &g_cfg.zip)) mark();
+    checkbox("More options", &more);
+    if (more)
+    {
+        edit("Name", g_cfg.name, "backup");
+        if (checkbox("Keep folder after zip", &g_cfg.keep, g_cfg.zip)) mark();
+        edit("Wait for these to close", g_cfg.close, "firefox.exe, discord.exe");
+        edit("Never copy", g_cfg.exclude, "node_modules, .cache");
+    }
     pop_disabled();
     section_end();
 }
@@ -439,52 +476,37 @@ static void tab_sections()
     section_begin("Sections");
     push_disabled(running);
     std::vector<std::string> names;
-    std::vector<unsigned char> marks;
-    for (auto& s : secs)
-    {
-        names.push_back(s.name.empty() ? "(no name)" : s.name);
-        marks.push_back(s.enabled ? 1 : 0);
-    }
-    list("##sections", &g_sel, names, 12, marks.data(), 0.f, "no sections");
-    if (button("Add"))
-    {
-        Section s;
-        s.name = "new" + std::to_string(secs.size() + 1);
-        secs.push_back(s);
-        g_sel = static_cast<int>(secs.size()) - 1;
-        g_dirty = true;
-    }
+    for (auto& sec : secs) names.push_back(sec.name.empty() ? "(no name)" : sec.name);
+    list("##sections", &g_sel, names, 12, nullptr, 0.f, "no sections");
+    if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
+    same_line();
+    if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
     same_line();
     if (button("Remove") && !secs.empty())
     {
         secs.erase(secs.begin() + g_sel);
         if (g_sel > 0) g_sel--;
-        g_dirty = true;
+        mark();
     }
-    same_line();
     if (button("Up") && g_sel > 0)
     {
         std::swap(secs[g_sel], secs[g_sel - 1]);
         g_sel--;
-        g_dirty = true;
+        mark();
     }
     same_line();
     if (button("Down") && g_sel + 1 < static_cast<int>(secs.size()))
     {
         std::swap(secs[g_sel], secs[g_sel + 1]);
         g_sel++;
-        g_dirty = true;
+        mark();
     }
-    gap(4.f);
-    if (button("Save")) save();
     same_line();
-    if (button("Reload")) reload();
-    same_line();
-    if (button("Defaults"))
+    if (button("Reset to defaults"))
     {
         g_cfg.sections = default_config().sections;
         g_sel = 0;
-        g_dirty = true;
+        mark();
     }
     pop_disabled();
     section_end();
@@ -496,47 +518,51 @@ static void tab_sections()
         section_end();
         return;
     }
+    static bool advanced = false;
     push_disabled(running);
-    Section& s = secs[g_sel];
+    Section& sec = secs[g_sel];
     ImGui::PushID(g_sel);
-    edit("Name", s.name, "folder name in the backup");
-    if (checkbox("Enabled", &s.enabled)) g_dirty = true;
-    edit("Description", s.info, "shown under the checkbox");
-    edit("Source", s.src, "a folder or a file");
+    edit("Name", sec.name, "folder name in the backup");
+    edit("Source", sec.src, "a folder or a file");
     if (button("Folder"))
     {
-        std::string p = util::pick_folder(g_hwnd, s.src);
+        std::string p = util::pick_folder(g_hwnd, sec.src);
         if (!p.empty())
         {
-            s.src = p;
-            g_dirty = true;
+            sec.src = p;
+            mark();
         }
     }
     same_line();
     if (button("File"))
     {
-        std::string p = util::pick_file(g_hwnd, s.src);
+        std::string p = util::pick_file(g_hwnd, sec.src);
         if (!p.empty())
         {
-            s.src = p;
-            g_dirty = true;
+            sec.src = p;
+            mark();
         }
     }
-    edit("Only", s.only, "empty = everything, or: work, notes.txt");
-    edit("Skip", s.skip, "paths inside source: old\\stuff");
-    edit("Exclude", s.exclude, "names anywhere: cache, temp");
-    edit("Require", s.require, "warn if missing: key.pem");
-
-    gap(4.f);
-    text("After backup, {dir} = this section's folder", 0.6f);
-    ImGui::PushID("run");
-    edit_list(s.run, "reg export ... \"{dir}\\file.reg\" /y");
-    ImGui::PopID();
-    gap(4.f);
-    text("After restore", 0.6f);
-    ImGui::PushID("restore");
-    edit_list(s.restore, "reg import \"{dir}\\file.reg\"");
-    ImGui::PopID();
+    if (checkbox("Back this up", &sec.enabled)) mark();
+    checkbox("Advanced", &advanced);
+    if (advanced)
+    {
+        edit("Description", sec.info, "shown under the checkbox");
+        edit("Only", sec.only, "empty = everything, or: work, notes.txt");
+        edit("Skip", sec.skip, "paths inside source: old\\stuff");
+        edit("Exclude", sec.exclude, "names anywhere: cache, temp");
+        edit("Require", sec.require, "warn if missing: key.pem");
+        gap(4.f);
+        text("After backup, {dir} = this section's folder", 0.6f);
+        ImGui::PushID("run");
+        edit_list(sec.run, "reg export ... \"{dir}\\file.reg\" /y");
+        ImGui::PopID();
+        gap(4.f);
+        text("After restore", 0.6f);
+        ImGui::PushID("restore");
+        edit_list(sec.restore, "reg import \"{dir}\\file.reg\"");
+        ImGui::PopID();
+    }
     ImGui::PopID();
     pop_disabled();
     section_end();
@@ -573,11 +599,6 @@ static const char* badge(ImU32* col)
         *col = crmnl::theme::DOT_ON;
         const auto m = engine::status().mode;
         return m == engine::Mode::Backup ? "backing up" : m == engine::Mode::Restore ? "restoring" : "opening";
-    }
-    if (g_dirty)
-    {
-        *col = crmnl::theme::DOT_WARN;
-        return "unsaved";
     }
     return nullptr;
 }
@@ -626,7 +647,7 @@ static void poll()
         g_last_phase = st.phase;
     }
 
-    if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !engine::running()) save();
+    autosave();
 }
 
 static void drag_window()
@@ -660,7 +681,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     const int w = 1040, h = 700;
 
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wnd_proc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(1)), LoadCursorW(nullptr, IDC_ARROW),
-                   nullptr, nullptr, L"crmnl_backup", nullptr};
+                   (HBRUSH)GetStockObject(BLACK_BRUSH), nullptr, L"crmnl_backup", nullptr};
     RegisterClassExW(&wc);
     const int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
     g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"crmnl-backup", WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU, sx, sy, w, h,
@@ -668,6 +689,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 
     int corners = 2;
     DwmSetWindowAttribute(g_hwnd, 33, &corners, sizeof(corners));
+    COLORREF border = 0xFFFFFFFE;
+    DwmSetWindowAttribute(g_hwnd, 34, &border, sizeof(border));
 
     if (!create_device(g_hwnd))
     {

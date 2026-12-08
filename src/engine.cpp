@@ -204,22 +204,110 @@ namespace engine
         return s;
     }
 
-    static int set_wallpaper(const fs::path& img)
+    static std::wstring reg_str(HKEY root, const wchar_t* key, const wchar_t* name)
+    {
+        wchar_t buf[1024];
+        DWORD size = sizeof(buf);
+        if (RegGetValueW(root, key, name, RRF_RT_REG_SZ, nullptr, buf, &size) != ERROR_SUCCESS) return {};
+        return buf;
+    }
+
+    static void reg_set(HKEY root, const wchar_t* key, const wchar_t* name, const std::wstring& v)
+    {
+        RegSetKeyValueW(root, key, name, REG_SZ, v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
+    }
+
+    static const wchar_t* DESKTOP_KEY = L"Control Panel\\Desktop";
+    static const wchar_t* COLORS_KEY = L"Control Panel\\Colors";
+
+    static int wallpaper_save(const fs::path& dir)
     {
         std::error_code ec;
-        if (!fs::exists(img, ec)) return 0;
-        fs::path dir = util::expand("%LOCALAPPDATA%\\crmnl-backup");
         fs::create_directories(dir, ec);
-        fs::path keep = dir / L"wallpaper.jpg";
-        fs::copy_file(img, keep, fs::copy_options::overwrite_existing, ec);
-        if (ec) return 1;
-        std::wstring p = keep.wstring();
-        return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, p.data(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) ? 0 : 1;
+        const std::wstring path = reg_str(HKEY_CURRENT_USER, DESKTOP_KEY, L"Wallpaper");
+        std::wstring copy;
+        if (!path.empty() && fs::exists(path, ec))
+        {
+            copy = L"wallpaper" + fs::path(path).extension().wstring();
+            fs::copy_file(path, dir / copy, fs::copy_options::overwrite_existing, ec);
+            if (ec) copy.clear();
+        }
+        std::wstring text = L"path=" + path + L"\n";
+        text += L"copy=" + copy + L"\n";
+        text += L"style=" + reg_str(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle") + L"\n";
+        text += L"tile=" + reg_str(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper") + L"\n";
+        text += L"color=" + reg_str(HKEY_CURRENT_USER, COLORS_KEY, L"Background") + L"\n";
+        const std::string u = util::narrow(text);
+        HANDLE f = CreateFileW((dir / L"wallpaper.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return 1;
+        DWORD n = 0;
+        WriteFile(f, u.data(), (DWORD)u.size(), &n, nullptr);
+        CloseHandle(f);
+        return 0;
+    }
+
+    static int wallpaper_load(const fs::path& dir)
+    {
+        HANDLE f = CreateFileW((dir / L"wallpaper.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return 0;
+        std::string raw(4096, '\0');
+        DWORD n = 0;
+        ReadFile(f, raw.data(), (DWORD)raw.size(), &n, nullptr);
+        CloseHandle(f);
+        raw.resize(n);
+
+        std::wstring path, copy, style, tile, color;
+        size_t pos = 0;
+        const std::wstring text = util::widen(raw);
+        while (pos < text.size())
+        {
+            size_t end = text.find(L'\n', pos);
+            if (end == std::wstring::npos) end = text.size();
+            std::wstring line = text.substr(pos, end - pos);
+            pos = end + 1;
+            if (!line.empty() && line.back() == L'\r') line.pop_back();
+            size_t eq = line.find(L'=');
+            if (eq == std::wstring::npos) continue;
+            std::wstring k = line.substr(0, eq), v = line.substr(eq + 1);
+            if (k == L"path") path = v;
+            else if (k == L"copy") copy = v;
+            else if (k == L"style") style = v;
+            else if (k == L"tile") tile = v;
+            else if (k == L"color") color = v;
+        }
+
+        if (!style.empty()) reg_set(HKEY_CURRENT_USER, DESKTOP_KEY, L"WallpaperStyle", style);
+        if (!tile.empty()) reg_set(HKEY_CURRENT_USER, DESKTOP_KEY, L"TileWallpaper", tile);
+        if (!color.empty())
+        {
+            reg_set(HKEY_CURRENT_USER, COLORS_KEY, L"Background", color);
+            int r = 0, g = 0, b = 0;
+            if (swscanf_s(color.c_str(), L"%d %d %d", &r, &g, &b) == 3)
+            {
+                const int which = COLOR_DESKTOP;
+                const COLORREF rgb = RGB(r, g, b);
+                SetSysColors(1, &which, &rgb);
+            }
+        }
+
+        std::error_code ec;
+        std::wstring use;
+        if (!path.empty() && fs::exists(path, ec)) use = path;
+        else if (!copy.empty() && fs::exists(dir / copy, ec))
+        {
+            fs::path keep_dir = util::expand("%LOCALAPPDATA%\\crmnl-backup");
+            fs::create_directories(keep_dir, ec);
+            fs::path keep = keep_dir / copy;
+            fs::copy_file(dir / copy, keep, fs::copy_options::overwrite_existing, ec);
+            if (!ec) use = keep.wstring();
+        }
+        return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, use.data(), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) ? 0 : 1;
     }
 
     static int run_cmd(const std::wstring& cmd)
     {
-        if (cmd.rfind(L"@wallpaper ", 0) == 0) return set_wallpaper(unquote(cmd.substr(11)));
+        if (cmd.rfind(L"@wallpaper-save ", 0) == 0) return wallpaper_save(unquote(cmd.substr(16)));
+        if (cmd.rfind(L"@wallpaper-load ", 0) == 0) return wallpaper_load(unquote(cmd.substr(16)));
         return exec(cmd);
     }
 
