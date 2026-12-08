@@ -44,6 +44,21 @@ namespace util
         return out;
     }
 
+    std::string portable(const std::string& path)
+    {
+        const char* vars[] = {"%LOCALAPPDATA%", "%APPDATA%", "%USERPROFILE%"};
+        const std::wstring low = lower(widen(path));
+        for (const char* v : vars)
+        {
+            std::wstring base = lower(expand(v).wstring());
+            if (base.empty() || base.front() == L'%') continue;
+            if (low.size() >= base.size() && low.compare(0, base.size(), base) == 0 &&
+                (low.size() == base.size() || low[base.size()] == L'\\'))
+                return std::string(v) + narrow(widen(path).substr(base.size()));
+        }
+        return path;
+    }
+
     std::filesystem::path exe_dir()
     {
         wchar_t buf[MAX_PATH];

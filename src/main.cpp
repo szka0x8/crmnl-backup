@@ -229,7 +229,7 @@ static void add_source(const std::string& path)
     if (path.empty()) return;
     Section s;
     s.name = unique_name(util::narrow(fs::path(util::widen(path)).filename().wstring()));
-    s.src = path;
+    s.src = util::portable(path);
     g_cfg.sections.push_back(s);
     g_sel = 1 << 30;
     mark();
@@ -422,7 +422,7 @@ static void edit_window(void*)
         std::string p = util::pick_folder(g_hwnd, sec.src);
         if (!p.empty())
         {
-            sec.src = p;
+            sec.src = util::portable(p);
             mark();
         }
     }
@@ -432,7 +432,7 @@ static void edit_window(void*)
         std::string p = util::pick_file(g_hwnd, sec.src);
         if (!p.empty())
         {
-            sec.src = p;
+            sec.src = util::portable(p);
             mark();
         }
     }
