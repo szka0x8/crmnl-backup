@@ -205,11 +205,6 @@ group = files
 enabled = no
 src = %USERPROFILE%\Music
 
-[Game saves]
-group = files
-info = games that save to the Saved Games folder
-src = %USERPROFILE%\Saved Games
-
 [Firefox]
 group = apps
 info = logins, bookmarks, history, extensions
