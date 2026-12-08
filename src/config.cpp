@@ -294,7 +294,7 @@ group = apps
 info = keys for github and servers
 src = %USERPROFILE%\.ssh
 
-[Windows look and settings]
+[Windows config]
 group = windows
 info = dark mode, colors, taskbar, explorer, mouse, keyboard, wallpaper
 run = reg export "HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "{dir}\personalize.reg" /y
@@ -326,5 +326,6 @@ Config default_config()
 {
     Config c;
     parse_config(DEFAULT_CFG, c);
+    for (auto& s : c.sections) s.enabled = false;
     return c;
 }
