@@ -721,6 +721,16 @@ static void drag_window()
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 {
+    HANDLE single = CreateMutexW(nullptr, TRUE, L"crmnl-backup-single");
+    if (GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        if (HWND other = FindWindowW(L"crmnl_backup", nullptr))
+        {
+            ShowWindow(other, SW_RESTORE);
+            SetForegroundWindow(other);
+        }
+        return 0;
+    }
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
@@ -734,6 +744,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         g_cfg = default_config();
         save_config(g_cfg_path, g_cfg);
     }
+    else if (sync_builtin(g_cfg)) save_config(g_cfg_path, g_cfg);
 
     using namespace crmnl::theme;
     WIN_W = WIN_H = 100000.f;
@@ -828,5 +839,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     DestroyWindow(g_hwnd);
     UnregisterClassW(wc.lpszClassName, inst);
     CoUninitialize();
+    if (single) CloseHandle(single);
     return 0;
 }

@@ -324,3 +324,30 @@ Config default_config()
     for (auto& s : c.sections) s.enabled = false;
     return c;
 }
+
+static bool builtin_group(const std::string& g) { return g == "files" || g == "apps" || g == "windows"; }
+
+static std::string renamed(const std::string& name)
+{
+    if (name == "Windows look and settings") return "Windows config";
+    return name;
+}
+
+bool sync_builtin(Config& c)
+{
+    const Config d = default_config();
+    std::vector<Section> out;
+    for (const auto& def : d.sections)
+    {
+        Section s = def;
+        for (const auto& cur : c.sections)
+            if (builtin_group(cur.group) && renamed(cur.name) == def.name) s.enabled = cur.enabled;
+        out.push_back(s);
+    }
+    for (const auto& cur : c.sections)
+        if (!builtin_group(cur.group)) out.push_back(cur);
+
+    const bool changed = config_text(Config{c.out, c.name, c.zip, c.keep, c.close, c.exclude, out}) != config_text(c);
+    c.sections = out;
+    return changed;
+}

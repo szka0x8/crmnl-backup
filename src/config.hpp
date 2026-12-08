@@ -25,6 +25,7 @@ struct Config
 
 std::vector<std::string> split_list(const std::string& v);
 Config default_config();
+bool sync_builtin(Config& c);
 std::string config_text(const Config& c);
 bool parse_config(const std::string& text, Config& c);
 bool load_config(const std::filesystem::path& file, Config& c);
