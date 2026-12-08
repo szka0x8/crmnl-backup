@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <windowsx.h>
 
 #include <imgui.h>
 #include <imgui_impl_dx11.h>
@@ -32,6 +33,8 @@ static ID3D11DeviceContext* g_ctx;
 static IDXGISwapChain* g_sc;
 static ID3D11RenderTargetView* g_rtv;
 static HWND g_hwnd;
+static UINT g_resize_w, g_resize_h;
+static const int APP_MIN_W = 860, APP_MIN_H = 560;
 
 static Config g_cfg;
 static fs::path g_cfg_path;
@@ -56,6 +59,12 @@ static void create_rtv()
         g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv);
         bb->Release();
     }
+}
+
+static void destroy_rtv()
+{
+    if (g_rtv) g_rtv->Release();
+    g_rtv = nullptr;
 }
 
 static void destroy_device()
@@ -98,6 +107,55 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return true;
     switch (m)
     {
+    case WM_NCCALCSIZE:
+        if (w)
+        {
+            if (IsZoomed(h))
+            {
+                auto* p = reinterpret_cast<NCCALCSIZE_PARAMS*>(l);
+                const int fx = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                const int fy = GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                p->rgrc[0].left += fx;
+                p->rgrc[0].right -= fx;
+                p->rgrc[0].top += fy;
+                p->rgrc[0].bottom -= fy;
+            }
+            return 0;
+        }
+        break;
+    case WM_NCHITTEST:
+    {
+        if (IsZoomed(h)) return HTCLIENT;
+        POINT pt{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(h, &pt);
+        RECT rc;
+        GetClientRect(h, &rc);
+        const int b = 6, c = 20;
+        const bool left = pt.x < b, right = pt.x >= rc.right - b, top = pt.y < b, bottom = pt.y >= rc.bottom - b;
+        if (pt.x >= rc.right - c && pt.y >= rc.bottom - c) return HTBOTTOMRIGHT;
+        if ((left || bottom) && pt.x < c && pt.y >= rc.bottom - c) return HTBOTTOMLEFT;
+        if ((left || top) && pt.x < c && pt.y < c) return HTTOPLEFT;
+        if ((right || top) && pt.x >= rc.right - c && pt.y < c) return HTTOPRIGHT;
+        if (left) return HTLEFT;
+        if (right) return HTRIGHT;
+        if (top) return HTTOP;
+        if (bottom) return HTBOTTOM;
+        return HTCLIENT;
+    }
+    case WM_GETMINMAXINFO:
+    {
+        auto* mm = reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMinTrackSize.x = APP_MIN_W;
+        mm->ptMinTrackSize.y = APP_MIN_H;
+        return 0;
+    }
+    case WM_SIZE:
+        if (w != SIZE_MINIMIZED)
+        {
+            g_resize_w = LOWORD(l);
+            g_resize_h = HIWORD(l);
+        }
+        return 0;
     case WM_SYSCOMMAND:
         if ((w & 0xfff0) == SC_KEYMENU) return 0;
         break;
@@ -596,15 +654,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     }
 
     using namespace crmnl::theme;
-    WIN_W = MIN_W = 920.f;
-    WIN_H = MIN_H = 620.f;
-    const int w = static_cast<int>(WIN_W), h = static_cast<int>(WIN_H);
+    WIN_W = WIN_H = 100000.f;
+    crmnl::theme::MIN_W = static_cast<float>(APP_MIN_W);
+    crmnl::theme::MIN_H = static_cast<float>(APP_MIN_H);
+    const int w = 1040, h = 700;
 
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wnd_proc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(1)), LoadCursorW(nullptr, IDC_ARROW),
                    nullptr, nullptr, L"crmnl_backup", nullptr};
     RegisterClassExW(&wc);
     const int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
-    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"crmnl-backup", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, sx, sy, w, h,
+    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"crmnl-backup", WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU, sx, sy, w, h,
                              nullptr, nullptr, inst, nullptr);
 
     int corners = 2;
@@ -623,6 +682,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+    ImGui::GetIO().ConfigWindowsResizeFromEdges = false;
     crmnl::ui::set_font_reset(ImGui_ImplDX11_InvalidateDeviceObjects);
     crmnl::ui::load_style();
     ImGui_ImplWin32_Init(g_hwnd);
@@ -646,6 +706,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
             Sleep(50);
             continue;
         }
+        if (g_resize_w && g_resize_h)
+        {
+            destroy_rtv();
+            g_sc->ResizeBuffers(0, g_resize_w, g_resize_h, DXGI_FORMAT_UNKNOWN, 0);
+            g_resize_w = g_resize_h = 0;
+            create_rtv();
+        }
 
         crmnl::ui::fonts_prepare();
         ImGui_ImplDX11_NewFrame();
@@ -655,7 +722,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
         poll();
         crmnl::ui::draw_shell(s_shell, 1.f);
         drag_window();
-        crmnl::notify::draw(ImVec2(WIN_W - NOTIFY_W - 16.f, WIN_H - 16.f));
+        const ImVec2 ds = ImGui::GetIO().DisplaySize;
+        crmnl::notify::draw(ImVec2(ds.x - NOTIFY_W - 16.f, ds.y - 16.f));
 
         ImGui::Render();
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
