@@ -232,7 +232,7 @@ static void add_source(const std::string& path)
     s.name = unique_name(util::narrow(fs::path(util::widen(path)).filename().wstring()));
     s.src = path;
     g_cfg.sections.push_back(s);
-    g_sel = static_cast<int>(g_cfg.sections.size()) - 1;
+    g_sel = 1 << 30;
     mark();
 }
 
@@ -383,66 +383,65 @@ static void group_combo(const char* label, const char* group)
     if (crmnl::ui::multi_combo(label, items.data(), values.data(), static_cast<int>(items.size()))) mark();
 }
 
+static std::vector<size_t> custom_indices()
+{
+    std::vector<size_t> out;
+    for (size_t i = 0; i < g_cfg.sections.size(); i++)
+        if (in_group(g_cfg.sections[i], nullptr)) out.push_back(i);
+    return out;
+}
+
 static void edit_window(void*)
 {
     using namespace crmnl::ui;
     if (!g_edit_open) return;
-    if (!window_begin("edit", "Edit what gets backed up", &g_edit_open, 760.f, 520.f, 620.f, 420.f, true)) return;
+    if (!window_begin("edit", "Added by you", &g_edit_open, 720.f, 480.f, 600.f, 400.f, true)) return;
     auto& secs = g_cfg.sections;
-    if (g_sel >= static_cast<int>(secs.size())) g_sel = static_cast<int>(secs.size()) - 1;
+    const auto idx = custom_indices();
+    if (g_sel >= static_cast<int>(idx.size())) g_sel = static_cast<int>(idx.size()) - 1;
     if (g_sel < 0) g_sel = 0;
     const bool running = engine::running();
 
-    section_begin("All");
+    section_begin("List");
     push_disabled(running);
     std::vector<std::string> names;
-    for (auto& sec : secs) names.push_back(sec.name.empty() ? "(no name)" : sec.name);
-    list("##sections", &g_sel, names, 10, nullptr, 0.f, "nothing here");
-    if (button("Remove") && !secs.empty())
+    for (size_t i : idx) names.push_back(secs[i].name.empty() ? "(no name)" : secs[i].name);
+    list("##custom", &g_sel, names, 10, nullptr, 0.f, "nothing added yet");
+    if (button("Remove") && !idx.empty())
     {
-        secs.erase(secs.begin() + g_sel);
+        secs.erase(secs.begin() + static_cast<long>(idx[g_sel]));
         if (g_sel > 0) g_sel--;
         mark();
     }
     same_line();
     if (button("Up") && g_sel > 0)
     {
-        std::swap(secs[g_sel], secs[g_sel - 1]);
+        std::swap(secs[idx[g_sel]], secs[idx[g_sel - 1]]);
         g_sel--;
         mark();
     }
     same_line();
-    if (button("Down") && g_sel + 1 < static_cast<int>(secs.size()))
+    if (button("Down") && g_sel + 1 < static_cast<int>(idx.size()))
     {
-        std::swap(secs[g_sel], secs[g_sel + 1]);
+        std::swap(secs[idx[g_sel]], secs[idx[g_sel + 1]]);
         g_sel++;
-        mark();
-    }
-    if (button("Reset everything to defaults"))
-    {
-        Config d = default_config();
-        g_cfg.sections = d.sections;
-        g_cfg.close = d.close;
-        g_cfg.exclude = d.exclude;
-        g_sel = 0;
         mark();
     }
     pop_disabled();
     section_end();
 
     section_begin("Selected");
-    if (secs.empty())
+    if (idx.empty())
     {
-        text("nothing selected", 0.6f);
+        text("add a folder or file first", 0.6f);
         section_end();
         window_end();
         return;
     }
     push_disabled(running);
-    Section& sec = secs[g_sel];
-    ImGui::PushID(g_sel);
+    Section& sec = secs[idx[g_sel]];
+    ImGui::PushID(static_cast<int>(idx[g_sel]));
     edit("Name", sec.name, "name in the backup");
-    edit("Description", sec.info, "shown under the checkbox");
     edit("Source", sec.src, "a folder or a file");
     if (button("Folder"))
     {
@@ -471,7 +470,7 @@ static void edit_window(void*)
         edit("Exclude", sec.exclude, "names anywhere: cache, temp");
         edit("Require", sec.require, "warn if missing: key.pem");
         gap(4.f);
-        text("After backup, {dir} = this section's folder", 0.6f);
+        text("After backup, {dir} = this folder in the backup", 0.6f);
         ImGui::PushID("run");
         edit_list(sec.run, "reg export ... \"{dir}\\file.reg\" /y");
         ImGui::PopID();
@@ -510,8 +509,11 @@ static void tab_backup()
     if (button("Add folder")) add_source(util::pick_folder(g_hwnd, ""));
     same_line();
     if (button("Add file")) add_source(util::pick_file(g_hwnd, ""));
-    same_line();
-    if (button("Edit")) g_edit_open = true;
+    if (!custom_indices().empty())
+    {
+        same_line();
+        if (button("Edit")) g_edit_open = true;
+    }
     gap(6.f);
     text("Save to", 0.8f);
     if (button("Browse", 80.f))
