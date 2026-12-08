@@ -571,42 +571,12 @@ static void poll()
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !engine::running()) save();
 }
 
-static bool dot(ImDrawList* dl, ImVec2 c, float r, ImU32 col, int glyph)
+static void drag_window()
 {
-    const ImVec2 m = ImGui::GetIO().MousePos;
-    const bool hover = (m.x - c.x) * (m.x - c.x) + (m.y - c.y) * (m.y - c.y) <= (r + 2.f) * (r + 2.f);
-    dl->AddCircleFilled(c, r, hover ? col : crmnl::theme::CHECK_HOVER, 20);
-    if (hover)
-    {
-        const ImU32 g = IM_COL32(20, 20, 20, 255);
-        const float s = r * 0.45f;
-        if (glyph == 0)
-        {
-            dl->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), g, 1.5f);
-            dl->AddLine(ImVec2(c.x - s, c.y + s), ImVec2(c.x + s, c.y - s), g, 1.5f);
-        }
-        else dl->AddLine(ImVec2(c.x - s, c.y), ImVec2(c.x + s, c.y), g, 1.5f);
-    }
-    return hover && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.f);
-}
-
-static void window_controls()
-{
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float r = 6.f, y = 16.f;
-    if (dot(dl, ImVec2(16.f, y), r, crmnl::theme::DOT_ERR, 0)) PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
-    if (dot(dl, ImVec2(34.f, y), r, crmnl::theme::DOT_WARN, 1)) ShowWindow(g_hwnd, SW_MINIMIZE);
-}
-
-static void follow_drag()
-{
-    const ImVec2 a = crmnl::ui::shell_anchor();
-    const int dx = static_cast<int>(std::lround(a.x)), dy = static_cast<int>(std::lround(a.y));
-    if (!dx && !dy) return;
-    RECT rc;
-    GetWindowRect(g_hwnd, &rc);
-    SetWindowPos(g_hwnd, nullptr, rc.left + dx, rc.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    ImGui::SetWindowPos(WINDOW_NAME, ImVec2(0.f, 0.f));
+    if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive()) return;
+    ReleaseCapture();
+    SendMessageW(g_hwnd, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
@@ -652,6 +622,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
     crmnl::ui::set_font_reset(ImGui_ImplDX11_InvalidateDeviceObjects);
     crmnl::ui::load_style();
     ImGui_ImplWin32_Init(g_hwnd);
@@ -683,8 +654,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 
         poll();
         crmnl::ui::draw_shell(s_shell, 1.f);
-        follow_drag();
-        window_controls();
+        drag_window();
         crmnl::notify::draw(ImVec2(WIN_W - NOTIFY_W - 16.f, WIN_H - 16.f));
 
         ImGui::Render();
