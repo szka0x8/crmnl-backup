@@ -128,7 +128,7 @@ namespace util
     std::string pick_folder(void* owner, const std::string& start) { return pick(owner, start, true); }
     std::string pick_file(void* owner, const std::string& start) { return pick(owner, start, false); }
 
-    std::vector<std::string> pick_many(void* owner, bool folders)
+    std::vector<std::string> pick_many(void* owner, bool folders, const std::string& start)
     {
         std::vector<std::string> out;
         IFileOpenDialog* dlg = nullptr;
@@ -136,6 +136,17 @@ namespace util
         DWORD opts = 0;
         dlg->GetOptions(&opts);
         dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | (folders ? static_cast<DWORD>(FOS_PICKFOLDERS) : 0u));
+        std::error_code ec;
+        std::filesystem::path sp = expand(start);
+        if (!start.empty() && std::filesystem::is_directory(sp, ec))
+        {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(sp.c_str(), nullptr, IID_PPV_ARGS(&item))))
+            {
+                dlg->SetFolder(item);
+                item->Release();
+            }
+        }
         if (SUCCEEDED(dlg->Show((HWND)owner)))
         {
             IShellItemArray* items = nullptr;

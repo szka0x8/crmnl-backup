@@ -462,9 +462,11 @@ static void edit_window(void*)
         const size_t before = skips.size();
         bool removed = false;
         ImGui::PushID("skip");
-        if (button("Folder")) leave_out(util::pick_folder(g_hwnd, util::narrow(root.wstring())));
+        if (button("Folder"))
+            for (auto& x : util::pick_many(g_hwnd, true, util::narrow(root.wstring()))) leave_out(x);
         same_line();
-        if (button("File")) leave_out(util::pick_file(g_hwnd, util::narrow(root.wstring())));
+        if (button("File"))
+            for (auto& x : util::pick_many(g_hwnd, false, util::narrow(root.wstring()))) leave_out(x);
         same_line();
         if (button("Remove") && !skips.empty())
         {

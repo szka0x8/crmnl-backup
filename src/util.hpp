@@ -16,6 +16,6 @@ namespace util
 
     std::string pick_folder(void* owner, const std::string& start);
     std::string pick_file(void* owner, const std::string& start);
-    std::vector<std::string> pick_many(void* owner, bool folders);
+    std::vector<std::string> pick_many(void* owner, bool folders, const std::string& start = "");
     void reveal(const std::filesystem::path& p);
 }
