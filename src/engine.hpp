@@ -8,15 +8,26 @@
 
 namespace engine
 {
+    enum class Mode
+    {
+        None,
+        Backup,
+        Open,
+        Restore,
+    };
+
     enum class Phase
     {
         Idle,
         Waiting,
+        Extracting,
         Scanning,
         Copying,
         Commands,
         Zipping,
+        Opened,
         Done,
+        Failed,
         Cancelled,
     };
 
@@ -35,6 +46,7 @@ namespace engine
 
     struct Status
     {
+        Mode mode = Mode::None;
         Phase phase = Phase::Idle;
         std::string current;
         std::string waiting_for;
@@ -43,14 +55,19 @@ namespace engine
         uint64_t failed = 0;
         int warnings = 0;
         std::filesystem::path result;
-        bool zipped = false;
     };
 
-    void start(const Config& cfg, const std::filesystem::path& base);
+    void start_backup(const Config& cfg, const std::filesystem::path& base);
+    void open_backup(const std::filesystem::path& path);
+    Config opened();
+    void start_restore(const std::vector<bool>& pick, const std::filesystem::path& base);
+
     void cancel();
     void shutdown();
     bool running();
     Status status();
     size_t log_since(size_t from, std::vector<LogLine>& out);
     void clear_log();
+
+    std::filesystem::path restore_target(const Section& s, const std::filesystem::path& base);
 }

@@ -17,8 +17,7 @@ target_compile_definitions(crmnl-backup PRIVATE UNICODE _UNICODE NOMINMAX WIN32_
 target_compile_options(crmnl-backup PRIVATE /W4 /utf-8)
 target_link_libraries(crmnl-backup PRIVATE crmnl_core crmnl_win d3d11 dxgi d3dcompiler dwmapi ole32 shell32 uuid)
 
-# backup.cfg is only copied when missing so edits from the app survive rebuilds
-# local/ is gitignored, a cfg there wins over the example and its other files get copied next to the exe
+# local/ is gitignored: its backup.cfg is copied next to the exe once, its other files on every build
 add_custom_command(TARGET crmnl-backup POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -DEXAMPLE=${CMAKE_SOURCE_DIR}/backup.example.cfg -DLOCAL=${CMAKE_SOURCE_DIR}/local -DDST=$<TARGET_FILE_DIR:crmnl-backup> -P ${CMAKE_SOURCE_DIR}/cmake/copy_once.cmake
+    COMMAND ${CMAKE_COMMAND} -DLOCAL=${CMAKE_SOURCE_DIR}/local -DDST=$<TARGET_FILE_DIR:crmnl-backup> -P ${CMAKE_SOURCE_DIR}/cmake/copy_once.cmake
 )

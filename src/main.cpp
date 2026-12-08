@@ -25,6 +25,8 @@ namespace fs = std::filesystem;
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
+static const char* WINDOW_NAME = "crmnl-backup";
+
 static ID3D11Device* g_dev;
 static ID3D11DeviceContext* g_ctx;
 static IDXGISwapChain* g_sc;
@@ -40,6 +42,10 @@ static std::vector<engine::LogLine> g_log;
 static size_t g_log_n = 0;
 static bool g_log_new = false;
 static engine::Phase g_last_phase = engine::Phase::Idle;
+
+static Config g_opened;
+static std::string g_opened_path;
+static std::vector<bool> g_pick;
 
 static void create_rtv()
 {
@@ -107,9 +113,9 @@ static void save()
     if (save_config(g_cfg_path, g_cfg))
     {
         g_dirty = false;
-        crmnl::notify::push(crmnl::notify::Type::Success, "config saved");
+        crmnl::notify::push(crmnl::notify::Type::Success, "settings saved");
     }
-    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't save config");
+    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't save settings");
 }
 
 static void reload()
@@ -120,9 +126,16 @@ static void reload()
         g_cfg = c;
         g_dirty = false;
         g_sel = 0;
-        crmnl::notify::push(crmnl::notify::Type::Info, "config reloaded");
+        crmnl::notify::push(crmnl::notify::Type::Info, "settings reloaded");
     }
-    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't read config");
+    else crmnl::notify::push(crmnl::notify::Type::Error, "couldn't read settings");
+}
+
+static void reset_log()
+{
+    engine::clear_log();
+    g_log.clear();
+    g_log_n = 0;
 }
 
 static bool edit(const char* label, std::string& s, const char* hint, float width = 0.f)
@@ -137,6 +150,31 @@ static bool edit(const char* label, std::string& s, const char* hint, float widt
         g_dirty = true;
     }
     return changed;
+}
+
+static void edit_list(std::vector<std::string>& cmds, const char* hint)
+{
+    using namespace crmnl::ui;
+    const float bw = 30.f;
+    int remove = -1;
+    for (size_t k = 0; k < cmds.size(); k++)
+    {
+        ImGui::PushID(static_cast<int>(k));
+        edit("##cmd", cmds[k], hint, card_width() - bw - crmnl::theme::BTN_GAP);
+        same_line();
+        if (button("x", bw)) remove = static_cast<int>(k);
+        ImGui::PopID();
+    }
+    if (remove >= 0)
+    {
+        cmds.erase(cmds.begin() + remove);
+        g_dirty = true;
+    }
+    if (button("Add command"))
+    {
+        cmds.emplace_back();
+        g_dirty = true;
+    }
 }
 
 static void progress_bar(float frac, bool busy)
@@ -160,26 +198,48 @@ static void progress_bar(float frac, bool busy)
     gap(h + 8.f);
 }
 
-static std::string status_text(const engine::Status& s)
+static std::string status_text(const engine::Status& s, engine::Mode mode)
 {
     using engine::Phase;
+    if (s.mode != mode && !(mode == engine::Mode::Restore && s.mode == engine::Mode::Open))
+        return mode == engine::Mode::Backup ? "ready" : "pick a backup to restore";
     switch (s.phase)
     {
     case Phase::Waiting: return "close " + s.waiting_for + " to continue";
+    case Phase::Extracting: return "unpacking backup...";
     case Phase::Scanning: return s.current.empty() ? "scanning..." : s.current;
     case Phase::Copying: return s.current;
-    case Phase::Commands: return "running commands";
+    case Phase::Commands: return s.current.empty() ? "running commands" : s.current;
     case Phase::Zipping: return "zipping...";
+    case Phase::Opened: return "ready to restore";
+    case Phase::Failed: return "failed, see log";
     case Phase::Cancelled: return "cancelled";
     case Phase::Done:
         if (s.failed || s.warnings)
-            return "done with " + std::to_string(s.failed) + " failed, " + std::to_string(s.warnings) + " warnings (see log)";
+            return "done with " + std::to_string(s.failed) + " failed, " + std::to_string(s.warnings) + " warnings, see log";
         return "done";
-    default: break;
+    default: return "ready";
     }
-    int on = 0;
-    for (auto& sec : g_cfg.sections) on += sec.enabled ? 1 : 0;
-    return "ready, " + std::to_string(on) + " sections on";
+}
+
+static void progress_card(const engine::Status& st, engine::Mode mode)
+{
+    using namespace crmnl::ui;
+    using engine::Phase;
+    const bool mine = st.mode == mode || (mode == engine::Mode::Restore && st.mode == engine::Mode::Open);
+    const bool running = engine::running() && mine;
+    text_line(status_text(st, mode).c_str(), running || st.phase == Phase::Done ? 1.f : 0.6f);
+    const bool busy = st.phase == Phase::Scanning || st.phase == Phase::Zipping || st.phase == Phase::Waiting ||
+                      st.phase == Phase::Commands || st.phase == Phase::Extracting;
+    float frac = 0.f;
+    if (mine && st.bytes_total) frac = float(double(st.bytes_done) / double(st.bytes_total));
+    else if (mine && st.phase == Phase::Done) frac = 1.f;
+    progress_bar(frac, running && busy);
+    const bool show = mine && st.files_total;
+    kv("Files", show ? (std::to_string(st.files_done) + " / " + std::to_string(st.files_total)).c_str() : "-");
+    kv("Size", show ? (util::size_str(st.bytes_done) + " / " + util::size_str(st.bytes_total)).c_str() : "-");
+    kv("Failed", show ? std::to_string(st.failed).c_str() : "-");
+    gap(4.f);
 }
 
 static void tab_backup()
@@ -188,50 +248,42 @@ static void tab_backup()
     const engine::Status st = engine::status();
     const bool running = engine::running();
 
-    section_begin("Run", true);
-    text_line(status_text(st).c_str(), st.phase == engine::Phase::Idle ? 0.6f : 1.f);
-    const bool busy = st.phase == engine::Phase::Scanning || st.phase == engine::Phase::Zipping || st.phase == engine::Phase::Waiting ||
-                      st.phase == engine::Phase::Commands;
-    progress_bar(st.bytes_total ? float(double(st.bytes_done) / double(st.bytes_total)) : (st.phase == engine::Phase::Done ? 1.f : 0.f),
-                 running && busy);
-    kv("Files", (std::to_string(st.files_done) + " / " + std::to_string(st.files_total)).c_str());
-    kv("Size", (util::size_str(st.bytes_done) + " / " + util::size_str(st.bytes_total)).c_str());
-    kv("Failed", std::to_string(st.failed).c_str());
-    gap(4.f);
+    section_begin("Backup", true);
+    progress_card(st, engine::Mode::Backup);
     if (!running)
     {
         if (button("Start backup"))
         {
             if (g_dirty) save();
-            engine::clear_log();
-            g_log.clear();
-            g_log_n = 0;
-            engine::start(g_cfg, g_base);
+            reset_log();
+            engine::start_backup(g_cfg, g_base);
         }
     }
-    else if (button("Cancel")) engine::cancel();
-    if (!running && st.phase == engine::Phase::Done && !st.result.empty())
+    else if (st.mode == engine::Mode::Backup && button("Cancel")) engine::cancel();
+    if (!running && st.mode == engine::Mode::Backup && st.phase == engine::Phase::Done && !st.result.empty())
     {
         same_line();
         if (button("Show in explorer")) util::reveal(st.result);
     }
     section_end();
 
-    section_begin("Sections");
+    section_begin("What to back up");
     push_disabled(running);
     for (size_t i = 0; i < g_cfg.sections.size(); i++)
     {
+        Section& s = g_cfg.sections[i];
         ImGui::PushID(static_cast<int>(i));
-        if (checkbox(g_cfg.sections[i].name.c_str(), &g_cfg.sections[i].enabled)) g_dirty = true;
+        if (checkbox(s.name.c_str(), &s.enabled)) g_dirty = true;
+        if (!s.info.empty()) text(s.info.c_str(), 0.5f);
         ImGui::PopID();
     }
-    if (g_cfg.sections.empty()) text("no sections yet, add some in the Sections tab", 0.6f);
+    if (g_cfg.sections.empty()) text("nothing yet, add folders in the Sections tab", 0.6f);
     pop_disabled();
     section_end();
 
     section_begin("Output");
     push_disabled(running);
-    edit("Folder", g_cfg.out, "%USERPROFILE%\\Desktop");
+    edit("Save to", g_cfg.out, "%USERPROFILE%\\Desktop");
     if (button("Browse##out"))
     {
         std::string p = util::pick_folder(g_hwnd, g_cfg.out);
@@ -244,12 +296,76 @@ static void tab_backup()
     edit("Name", g_cfg.name, "backup");
     if (checkbox("Zip it", &g_cfg.zip)) g_dirty = true;
     if (checkbox("Keep folder after zip", &g_cfg.keep, g_cfg.zip)) g_dirty = true;
-    edit("Wait for", g_cfg.close, "firefox.exe, discord.exe");
-    edit("Exclude everywhere", g_cfg.exclude, ".vs, node_modules");
+    edit("Wait for these to close", g_cfg.close, "firefox.exe, discord.exe");
+    edit("Never copy", g_cfg.exclude, "node_modules, .cache");
     gap(4.f);
     if (button("Save")) save();
     same_line();
     if (button("Reload")) reload();
+    pop_disabled();
+    section_end();
+}
+
+static void tab_restore()
+{
+    using namespace crmnl::ui;
+    const engine::Status st = engine::status();
+    const bool running = engine::running();
+
+    section_begin("Restore", true);
+    progress_card(st, engine::Mode::Restore);
+    push_disabled(running);
+    if (button("Open zip"))
+    {
+        std::string p = util::pick_file(g_hwnd, g_cfg.out);
+        if (!p.empty())
+        {
+            reset_log();
+            engine::open_backup(util::widen(p));
+        }
+    }
+    same_line();
+    if (button("Open folder"))
+    {
+        std::string p = util::pick_folder(g_hwnd, g_cfg.out);
+        if (!p.empty())
+        {
+            reset_log();
+            engine::open_backup(util::widen(p));
+        }
+    }
+    pop_disabled();
+    if (running && (st.mode == engine::Mode::Restore || st.mode == engine::Mode::Open))
+    {
+        same_line();
+        if (button("Cancel")) engine::cancel();
+    }
+    section_end();
+
+    section_begin("Put back", true);
+    if (g_opened.sections.empty())
+    {
+        text("open a backup made with crmnl-backup, then pick what goes back", 0.6f);
+        section_end();
+        return;
+    }
+    text(g_opened_path.c_str(), 0.6f);
+    gap(4.f);
+    push_disabled(running);
+    for (size_t i = 0; i < g_opened.sections.size(); i++)
+    {
+        const Section& s = g_opened.sections[i];
+        ImGui::PushID(static_cast<int>(i));
+        bool v = g_pick[i];
+        if (checkbox(s.name.c_str(), &v)) g_pick[i] = v;
+        std::string where = s.src.empty() ? std::string() : "to " + util::narrow(engine::restore_target(s, g_base).wstring());
+        if (!s.restore.empty()) where += where.empty() ? "runs restore commands" : ", then runs commands";
+        if (!where.empty()) text(where.c_str(), 0.5f);
+        ImGui::PopID();
+    }
+    gap(4.f);
+    text("existing files with the same name get overwritten", 0.5f);
+    if (button("Restore selected")) engine::start_restore(g_pick, g_base);
     pop_disabled();
     section_end();
 }
@@ -305,6 +421,13 @@ static void tab_sections()
     if (button("Save")) save();
     same_line();
     if (button("Reload")) reload();
+    same_line();
+    if (button("Defaults"))
+    {
+        g_cfg.sections = default_config().sections;
+        g_sel = 0;
+        g_dirty = true;
+    }
     pop_disabled();
     section_end();
 
@@ -320,7 +443,8 @@ static void tab_sections()
     ImGui::PushID(g_sel);
     edit("Name", s.name, "folder name in the backup");
     if (checkbox("Enabled", &s.enabled)) g_dirty = true;
-    edit("Source", s.src, "C:\\folder, %APPDATA%\\..., or a file");
+    edit("Description", s.info, "shown under the checkbox");
+    edit("Source", s.src, "a folder or a file");
     if (button("Folder"))
     {
         std::string p = util::pick_folder(g_hwnd, s.src);
@@ -340,33 +464,21 @@ static void tab_sections()
             g_dirty = true;
         }
     }
-    edit("Only", s.only, "empty = everything, or: a, b, file.txt");
-    edit("Skip", s.skip, "paths inside source: sub\\folder, other");
-    edit("Exclude", s.exclude, "names anywhere: node_modules, .vs");
+    edit("Only", s.only, "empty = everything, or: work, notes.txt");
+    edit("Skip", s.skip, "paths inside source: old\\stuff");
+    edit("Exclude", s.exclude, "names anywhere: cache, temp");
     edit("Require", s.require, "warn if missing: key.pem");
 
     gap(4.f);
-    text("Commands, {dir} = this section's folder", 0.6f);
-    const float bw = 30.f;
-    int remove = -1;
-    for (size_t k = 0; k < s.run.size(); k++)
-    {
-        ImGui::PushID(static_cast<int>(k));
-        edit("##cmd", s.run[k], "reg export ... \"{dir}\\file.reg\" /y", card_width() - bw - crmnl::theme::BTN_GAP);
-        same_line();
-        if (button("x", bw)) remove = static_cast<int>(k);
-        ImGui::PopID();
-    }
-    if (remove >= 0)
-    {
-        s.run.erase(s.run.begin() + remove);
-        g_dirty = true;
-    }
-    if (button("Add command"))
-    {
-        s.run.emplace_back();
-        g_dirty = true;
-    }
+    text("After backup, {dir} = this section's folder", 0.6f);
+    ImGui::PushID("run");
+    edit_list(s.run, "reg export ... \"{dir}\\file.reg\" /y");
+    ImGui::PopID();
+    gap(4.f);
+    text("After restore", 0.6f);
+    ImGui::PushID("restore");
+    edit_list(s.restore, "reg import \"{dir}\\file.reg\"");
+    ImGui::PopID();
     ImGui::PopID();
     pop_disabled();
     section_end();
@@ -392,12 +504,7 @@ static void tab_log()
     }
     pane_end();
     gap(4.f);
-    if (button("Clear") && !engine::running())
-    {
-        engine::clear_log();
-        g_log.clear();
-        g_log_n = 0;
-    }
+    if (button("Clear") && !engine::running()) reset_log();
     section_end();
 }
 
@@ -406,7 +513,8 @@ static const char* badge(ImU32* col)
     if (engine::running())
     {
         *col = crmnl::theme::DOT_ON;
-        return "backing up";
+        const auto m = engine::status().mode;
+        return m == engine::Mode::Backup ? "backing up" : m == engine::Mode::Restore ? "restoring" : "opening";
     }
     if (g_dirty)
     {
@@ -418,10 +526,11 @@ static const char* badge(ImU32* col)
 
 static const crmnl::ui::Tab s_tabs[] = {
     {"Backup", tab_backup},
+    {"Restore", tab_restore},
     {"Sections", tab_sections},
     {"Log", tab_log},
 };
-static const crmnl::ui::Shell s_shell{"crmnl-backup", ">crmnl", "backup_", s_tabs, 3, badge};
+static const crmnl::ui::Shell s_shell{WINDOW_NAME, ">crmnl", "backup_", s_tabs, 4, badge};
 
 static void poll()
 {
@@ -432,20 +541,72 @@ static void poll()
     const engine::Status st = engine::status();
     if (st.phase != g_last_phase)
     {
-        if (st.phase == engine::Phase::Done)
+        using engine::Phase;
+        if (st.phase == Phase::Opened)
         {
+            g_opened = engine::opened();
+            g_opened_path = util::narrow(st.result.wstring());
+            g_pick.assign(g_opened.sections.size(), true);
+        }
+        else if (st.phase == Phase::Done)
+        {
+            const char* what = st.mode == engine::Mode::Restore ? "restore" : "backup";
             if (st.failed || st.warnings)
-                crmnl::notify::push(crmnl::notify::Type::Error, "backup done, %llu failed, %d warnings", (unsigned long long)st.failed,
+                crmnl::notify::push(crmnl::notify::Type::Error, "%s done, %llu failed, %d warnings", what, (unsigned long long)st.failed,
                                     st.warnings);
-            else crmnl::notify::push(crmnl::notify::Type::Success, "backup done");
+            else crmnl::notify::push(crmnl::notify::Type::Success, "%s done", what);
+            if (st.mode == engine::Mode::Restore)
+            {
+                g_opened = engine::opened();
+                g_pick.assign(g_opened.sections.size(), true);
+            }
             FLASHWINFO fi{sizeof(fi), g_hwnd, FLASHW_TRAY | FLASHW_TIMERNOFG, 0, 0};
             FlashWindowEx(&fi);
         }
-        else if (st.phase == engine::Phase::Cancelled) crmnl::notify::push(crmnl::notify::Type::Info, "backup cancelled");
+        else if (st.phase == Phase::Failed) crmnl::notify::push(crmnl::notify::Type::Error, "failed, see log");
+        else if (st.phase == Phase::Cancelled) crmnl::notify::push(crmnl::notify::Type::Info, "cancelled");
         g_last_phase = st.phase;
     }
 
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && !engine::running()) save();
+}
+
+static bool dot(ImDrawList* dl, ImVec2 c, float r, ImU32 col, int glyph)
+{
+    const ImVec2 m = ImGui::GetIO().MousePos;
+    const bool hover = (m.x - c.x) * (m.x - c.x) + (m.y - c.y) * (m.y - c.y) <= (r + 2.f) * (r + 2.f);
+    dl->AddCircleFilled(c, r, hover ? col : crmnl::theme::CHECK_HOVER, 20);
+    if (hover)
+    {
+        const ImU32 g = IM_COL32(20, 20, 20, 255);
+        const float s = r * 0.45f;
+        if (glyph == 0)
+        {
+            dl->AddLine(ImVec2(c.x - s, c.y - s), ImVec2(c.x + s, c.y + s), g, 1.5f);
+            dl->AddLine(ImVec2(c.x - s, c.y + s), ImVec2(c.x + s, c.y - s), g, 1.5f);
+        }
+        else dl->AddLine(ImVec2(c.x - s, c.y), ImVec2(c.x + s, c.y), g, 1.5f);
+    }
+    return hover && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && !ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2.f);
+}
+
+static void window_controls()
+{
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float r = 6.f, y = 16.f;
+    if (dot(dl, ImVec2(16.f, y), r, crmnl::theme::DOT_ERR, 0)) PostMessageW(g_hwnd, WM_CLOSE, 0, 0);
+    if (dot(dl, ImVec2(34.f, y), r, crmnl::theme::DOT_WARN, 1)) ShowWindow(g_hwnd, SW_MINIMIZE);
+}
+
+static void follow_drag()
+{
+    const ImVec2 a = crmnl::ui::shell_anchor();
+    const int dx = static_cast<int>(std::lround(a.x)), dy = static_cast<int>(std::lround(a.y));
+    if (!dx && !dy) return;
+    RECT rc;
+    GetWindowRect(g_hwnd, &rc);
+    SetWindowPos(g_hwnd, nullptr, rc.left + dx, rc.top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    ImGui::SetWindowPos(WINDOW_NAME, ImVec2(0.f, 0.f));
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
@@ -458,25 +619,26 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     g_cfg_path = argc > 1 ? fs::path(argv[1]) : g_base / L"backup.cfg";
     LocalFree(argv);
-    if (!load_config(g_cfg_path, g_cfg)) save_config(g_cfg_path, g_cfg);
+    if (!load_config(g_cfg_path, g_cfg))
+    {
+        g_cfg = default_config();
+        save_config(g_cfg_path, g_cfg);
+    }
 
-    crmnl::theme::WIN_W = 920.f;
-    crmnl::theme::WIN_H = 620.f;
-    const int margin = 24;
-    RECT rc{0, 0, static_cast<LONG>(crmnl::theme::WIN_W) + margin * 2, static_cast<LONG>(crmnl::theme::WIN_H) + margin * 2};
-    const DWORD style = WS_OVERLAPPEDWINDOW & ~WS_THICKFRAME & ~WS_MAXIMIZEBOX;
-    AdjustWindowRect(&rc, style, FALSE);
+    using namespace crmnl::theme;
+    WIN_W = MIN_W = 920.f;
+    WIN_H = MIN_H = 620.f;
+    const int w = static_cast<int>(WIN_W), h = static_cast<int>(WIN_H);
 
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wnd_proc, 0, 0, inst, LoadIconW(inst, MAKEINTRESOURCEW(1)), LoadCursorW(nullptr, IDC_ARROW),
                    nullptr, nullptr, L"crmnl_backup", nullptr};
     RegisterClassExW(&wc);
-    g_hwnd = CreateWindowW(wc.lpszClassName, L"crmnl-backup", style, CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top,
-                           nullptr, nullptr, inst, nullptr);
+    const int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2, sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, wc.lpszClassName, L"crmnl-backup", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, sx, sy, w, h,
+                             nullptr, nullptr, inst, nullptr);
 
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(g_hwnd, 20, &dark, sizeof(dark));
-    COLORREF caption = RGB(14, 14, 14);
-    DwmSetWindowAttribute(g_hwnd, 35, &caption, sizeof(caption));
+    int corners = 2;
+    DwmSetWindowAttribute(g_hwnd, 33, &corners, sizeof(corners));
 
     if (!create_device(g_hwnd))
     {
@@ -495,7 +657,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
     ImGui_ImplWin32_Init(g_hwnd);
     ImGui_ImplDX11_Init(g_dev, g_ctx);
 
-    const float clear[4] = {14 / 255.f, 14 / 255.f, 14 / 255.f, 1.f};
+    const ImVec4 bg = ImGui::ColorConvertU32ToFloat4(SIDEBAR);
+    const float clear[4] = {bg.x, bg.y, bg.z, 1.f};
     bool alive = true;
     while (alive)
     {
@@ -520,7 +683,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show)
 
         poll();
         crmnl::ui::draw_shell(s_shell, 1.f);
-        crmnl::notify::draw(crmnl::ui::shell_anchor());
+        follow_drag();
+        window_controls();
+        crmnl::notify::draw(ImVec2(WIN_W - NOTIFY_W - 16.f, WIN_H - 16.f));
 
         ImGui::Render();
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);

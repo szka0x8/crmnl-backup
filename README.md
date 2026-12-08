@@ -1,14 +1,18 @@
 # crmnl-backup
 
-backup tool for windows. pick folders and files, it copies them into a dated folder and zips it.
+backup and restore tool for windows. back up your files and settings before a reset, restore them on the fresh install.
 
-- sections with include, skip and exclude rules
-- waits for programs that lock files to close
+- documents, pictures, desktop, firefox profile and any folder you add
+- windows settings: dark mode, accent color, taskbar, explorer, mouse, keyboard, wallpaper
+- installed apps, reinstalled with winget on restore
+- everything goes back to where it was, also under a different user name
 - skips files in use instead of failing, lists them in the log
-- zips with the tar built into windows, nothing else to install
-- setup is saved in `backup.cfg` next to the exe
+- one zip, made with the tar built into windows
 
 ## use
 
-download the exe from releases, run it, add your folders in the Sections tab, hit Start backup.
-see `backup.example.cfg` for all options.
+1. run `crmnl-backup.exe`, pick what to back up, hit Start backup
+2. copy the zip somewhere safe (usb stick, cloud)
+3. after the reset run it again, Restore tab, open the zip, Restore selected
+
+setup is saved in `backup.cfg` next to the exe, see `backup.example.cfg` for all options.

@@ -1,9 +1,5 @@
-if(NOT EXISTS "${DST}/backup.cfg")
-    if(EXISTS "${LOCAL}/backup.cfg")
-        file(COPY_FILE "${LOCAL}/backup.cfg" "${DST}/backup.cfg")
-    else()
-        file(COPY_FILE "${EXAMPLE}" "${DST}/backup.cfg")
-    endif()
+if(EXISTS "${LOCAL}/backup.cfg" AND NOT EXISTS "${DST}/backup.cfg")
+    file(COPY_FILE "${LOCAL}/backup.cfg" "${DST}/backup.cfg")
 endif()
 
 if(EXISTS "${LOCAL}")
